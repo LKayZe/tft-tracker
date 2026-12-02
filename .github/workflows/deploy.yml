@@ -1,0 +1,79 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:   # bouton « Run workflow » pour redéployer à la main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      HOST: ${{ secrets.DEPLOY_HOST }}
+      APP_DIR: /opt/tft-tracker
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier les secrets
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          [ -n "$HOST" ]  || missing="$missing DEPLOY_HOST"
+          [ -n "$KEY" ]   || missing="$missing DEPLOY_SSH_KEY"
+          [ -n "$KNOWN" ] || missing="$missing DEPLOY_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets manquants :$missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+      - name: Configurer SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+
+      - name: Copier le code sur le serveur
+        # .env et data/ ne sont jamais envoyés ni supprimés : ils vivent sur le serveur
+        run: |
+          rsync -az --delete \
+            --exclude '.git/' --exclude '.github/' --exclude '.env' \
+            --exclude 'data/' --exclude '.venv/' --exclude '__pycache__/' \
+            ./ "deploy@$HOST:$APP_DIR/"
+
+      - name: Reconstruire et relancer le bot
+        run: |
+          ssh "deploy@$HOST" "cd $APP_DIR && test -s .env && docker compose up -d --build --remove-orphans && docker image prune -f"
+
+      - name: Vérifier que le bot tourne
+        run: |
+          sleep 20
+          ssh "deploy@$HOST" "cd $APP_DIR && docker compose ps && docker compose logs --tail 30"
+          state=$(ssh "deploy@$HOST" "docker inspect -f '{{.State.Running}} {{.RestartCount}}' \$(cd $APP_DIR && docker compose ps -q tft-tracker)")
+          echo "État du conteneur : $state"
+          case "$state" in
+            "true 0") echo "✅ Bot déployé et en marche" ;;
+            *) echo "::error::Le bot ne tourne pas correctement (voir les logs ci-dessus)"; exit 1 ;;
+          esac
