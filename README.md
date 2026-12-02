@@ -15,6 +15,12 @@ https://discord.com/oauth2/authorize?client_id=1577614972698103928&scope=bot+app
 (Permissions : voir les salons, envoyer des messages, liens intégrés, joindre des fichiers, lire l'historique, emojis externes.
 Aucun « Privileged Gateway Intent » n'est nécessaire.)
 
+### Ajouter le bot sur un autre serveur
+
+Même lien d'invitation, ouvert par quelqu'un qui a la permission « Gérer le serveur » sur ce serveur.
+Laisse `DEV_GUILD_ID` **vide** dans `.env` (sinon les commandes n'existent que sur ton serveur de test), relance le bot,
+puis sur le nouveau serveur : `/setchannel` et `/track`. Chaque serveur a son propre salon et sa propre liste de joueurs.
+
 ## 2. Configurer
 
 1. Copie `.env.example` en `.env`.

@@ -28,6 +28,7 @@ class TrackerBot(discord.Client):
         self.db = Database(config.db_path)
         self.session: aiohttp.ClientSession | None = None
         self.poll_task: asyncio.Task | None = None
+        self.cleaned_guild_commands = False
 
     async def setup_hook(self) -> None:
         self.session = aiohttp.ClientSession()
@@ -46,7 +47,7 @@ class TrackerBot(discord.Client):
             log.info("Commandes synchronisées sur le serveur de test %s", self.config.dev_guild_id)
         else:
             await self.tree.sync()
-            log.info("Commandes synchronisées globalement")
+            log.info("Commandes synchronisées globalement (tous les serveurs)")
 
         self.poller = Poller(self, self.db, self.riot, self.data, self.emoji_mgr, self.config.history_every)
         self.poll_task = asyncio.create_task(self._poll_loop())
@@ -63,6 +64,24 @@ class TrackerBot(discord.Client):
     async def on_ready(self) -> None:
         log.info("Connecté en tant que %s — %d serveur(s), %d joueur(s) suivi(s)",
                  self.user, len(self.guilds), len(self.db.active_players()))
+        if not self.config.dev_guild_id and not self.cleaned_guild_commands:
+            self.cleaned_guild_commands = True
+            await self._remove_test_guild_commands()
+
+    async def _remove_test_guild_commands(self) -> None:
+        """Supprime les commandes enregistrées pour un seul serveur (ancien mode DEV_GUILD_ID),
+        sinon elles s'afficheraient en double avec les commandes globales."""
+        for guild in self.guilds:
+            try:
+                if await self.tree.fetch_commands(guild=guild):
+                    self.tree.clear_commands(guild=guild)
+                    await self.tree.sync(guild=guild)
+                    log.info("Anciennes commandes de test retirées du serveur « %s »", guild.name)
+            except discord.HTTPException as exc:
+                log.warning("Nettoyage des commandes impossible sur %s : %s", guild.name, exc)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        log.info("Ajouté au serveur « %s » (%s) : utilise /setchannel puis /track là-bas", guild.name, guild.id)
 
     async def close(self) -> None:
         if self.poll_task:
