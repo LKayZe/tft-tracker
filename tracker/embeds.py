@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import discord
 
@@ -53,13 +54,16 @@ async def unit_lines(units: list[dict], data: GameData, emojis: EmojiManager, wi
         stars = "⭐" * int(u.get("tier") or 1)
         line = f"{icon} {info['name']} {stars}".strip()
         if with_items:
-            item_bits, names = [], []
+            # Icône quand elle existe, sinon le nom de l'objet (objet par objet)
+            icons, missing = [], []
             for it in u.get("itemNames") or []:
                 idata = data.item(it)
-                names.append(idata["name"])
-                item_bits.append(await emojis.from_url("i", it, idata["icon"]))
-            if names:
-                line += " " + (" ".join(item_bits) if all(item_bits) else f"({', '.join(names)})")
+                icon = await emojis.from_url("i", it, idata["icon"])
+                (icons if icon else missing).append(icon or idata["name"])
+            if icons:
+                line += " " + " ".join(icons)
+            if missing:
+                line += f" ({', '.join(missing)})"
         lines.append(line)
     return lines
 
@@ -92,8 +96,11 @@ async def result_embed(
     placement = int(me.get("placement") or 8)
     name = display_name or f"{me.get('riotIdGameName', '?')}#{me.get('riotIdTagline', '?')}"
 
-    header = [f"⏱️ Durée : {fmt_duration(info.get('game_length', 0))} · Niveau {me.get('level', '?')}"
-              f" · {me.get('total_damage_to_players', 0)} dégâts infligés"]
+    stats = [f"⏱️ Durée : {fmt_duration(info.get('game_length', 0))}", f"Niveau {me.get('level', '?')}"]
+    damage = me.get("total_damage_to_players")
+    if damage:  # Riot renvoie parfois 0 ou rien : on n'affiche pas un faux « 0 dégâts »
+        stats.append(f"{damage} dégâts infligés")
+    header = [" · ".join(stats)]
     rank_block = ["**Changement de rang**",
                   await rank_change_line(emojis, before, after, delta, rank_note)]
     augments = []
@@ -180,3 +187,12 @@ async def leaderboard_embed(players: list, emojis: EmojiManager) -> discord.Embe
                           color=GOLD)
     embed.set_footer(text=f"{len(players)} joueur(s) suivi(s) | Rang moyen : {average_rank(values)}")
     return embed
+
+
+def parse_result_card(embed: discord.Embed) -> tuple[str, str] | None:
+    """(match_id, riot_id) d'une carte de résultat déjà postée, sinon None."""
+    m_id = re.search(r"Ranked TFT \| (\S+_\d+)$", (embed.footer.text if embed.footer else None) or "")
+    m_name = re.match(r"(.+#\S+) — .*place", embed.title or "")
+    if not m_id or not m_name:
+        return None
+    return m_id.group(1), m_name.group(1)

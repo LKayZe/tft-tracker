@@ -41,11 +41,40 @@ def plugin_asset_url(path: str | None) -> str | None:
     return f"{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/{path.lower()}"
 
 
+# Noms connus que la mise en forme automatique rendrait mal
+SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSai": "Rek'Sai",
+                 "KaiSa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
+                 "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench"}
+
+
 def fallback_name(api_name: str) -> str:
-    """'TFT16_KobukoYuumi' -> 'Kobuko Yuumi', 'TFT_Item_InfinityEdge' -> 'Infinity Edge'."""
-    name = re.sub(r"^(TFT\d*_)?(Item_|Augment_)?", "", api_name)
-    name = name.replace("_", " ")
-    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).strip() or api_name
+    """Nom lisible à partir d'un nom technique, quand CommunityDragon ne le connaît pas encore.
+
+    'TFT16_KobukoYuumi' -> 'Kobuko Yuumi'   'DA_Galio19' -> 'Galio'
+    'DA_TwistedFate19_UniqueTrait' -> 'Twisted Fate'   'DA_Mosher19_Emblem' -> 'Emblème Mosher'
+    'DA_18_Elderwood' -> 'Elderwood'   'TFT_Item_InfinityEdge' -> 'Infinity Edge'
+    """
+    name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
+    name = re.sub(r"^(Item|Augment|\d+)_", "", name)
+    name = re.sub(r"_?UniqueTrait\d*", "", name)
+    name = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", name)          # Galio19 -> Galio
+    words = []
+    for part in filter(None, name.split("_")):
+        words.append(SPECIAL_NAMES.get(part) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", part))
+    label = " ".join(words).strip()
+    if label.endswith(" Emblem"):
+        label = "Emblème " + label[: -len(" Emblem")]
+    return label or api_name
+
+
+def square_icon(champion: dict) -> str | None:
+    """Icône carrée d'une unité : on préfère les fichiers *_square (sets Unreal Engine 18+)."""
+    paths = [p for p in (champion.get("tileIcon"), champion.get("squareIcon"), champion.get("icon"))
+             if p and not p.startswith("{")]
+    for p in paths:
+        if "square" in p.lower():
+            return p
+    return paths[0] if paths else None
 
 
 class GameData:
@@ -58,10 +87,26 @@ class GameData:
         self.traits: dict[str, dict] = {}
         self.companions: dict[str, str] = {}
         self.loaded_at = 0.0
+        self.forced_at = 0.0
 
-    async def _cached_json(self, url: str, filename: str):
+    def save_match(self, match: dict, keep: int = 30) -> None:
+        """Garde une copie brute des derniers matchs dans data/matches (utile pour le diagnostic)."""
+        try:
+            folder = os.path.join(self.data_dir, "matches")
+            os.makedirs(folder, exist_ok=True)
+            mid = match.get("metadata", {}).get("match_id", "inconnu")
+            with open(os.path.join(folder, f"{mid}.json"), "w", encoding="utf-8") as f:
+                json.dump(match, f, ensure_ascii=False, indent=1)
+            files = sorted((os.path.join(folder, n) for n in os.listdir(folder)), key=os.path.getmtime)
+            for old in files[:-keep]:
+                os.remove(old)
+        except OSError as exc:
+            log.warning("Sauvegarde du match impossible : %s", exc)
+
+    async def _cached_json(self, url: str, filename: str, force: bool = False):
         path = os.path.join(self.data_dir, filename)
-        fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_HOURS * 3600
+        fresh = (not force and os.path.exists(path)
+                 and time.time() - os.path.getmtime(path) < CACHE_HOURS * 3600)
         if not fresh:
             try:
                 async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=180)) as r:
@@ -78,26 +123,31 @@ class GameData:
             return json.loads(f.read())
 
     async def refresh(self, force: bool = False) -> None:
+        if force and time.time() - self.forced_at < 600:
+            force = False            # au plus un re-téléchargement forcé toutes les 10 min
         if not force and time.time() - self.loaded_at < CACHE_HOURS * 3600:
             return
-        data = await self._cached_json(f"{CDRAGON}/cdragon/tft/{self.lang}.json", f"cdragon_tft_{self.lang}.json")
+        if force:
+            self.forced_at = time.time()
+        data = await self._cached_json(f"{CDRAGON}/cdragon/tft/{self.lang}.json",
+                                       f"cdragon_tft_{self.lang}.json", force)
         if data:
             for item in data.get("items", []):
                 if item.get("apiName"):
                     self.items[item["apiName"]] = {"name": item.get("name") or fallback_name(item["apiName"]),
-                                                  "icon": game_asset_url(item.get("icon"))}
+                                                  "icon": game_asset_url(item.get("icon")) if not str(item.get("icon", "")).startswith("{") else None}
             for s in data.get("setData", []):
                 for c in s.get("champions", []):
                     if c.get("apiName"):
                         self.units[c["apiName"]] = {
                             "name": c.get("name") or fallback_name(c["apiName"]),
-                            "icon": game_asset_url(c.get("squareIcon") or c.get("tileIcon") or c.get("icon")),
+                            "icon": game_asset_url(square_icon(c)),
                         }
                 for t in s.get("traits", []):
                     if t.get("apiName"):
                         self.traits[t["apiName"]] = {"name": t.get("name") or fallback_name(t["apiName"]),
                                                      "icon": game_asset_url(t.get("icon"))}
-        comps = await self._cached_json(COMPANIONS_URL, "companions.json")
+        comps = await self._cached_json(COMPANIONS_URL, "companions.json", force)
         if comps:
             self.companions = {c["contentId"]: plugin_asset_url(c.get("loadoutsIcon"))
                                for c in comps if c.get("contentId")}
@@ -182,6 +232,10 @@ class EmojiManager:
         self.cache: dict[str, str] = {}
         self.failed: set[str] = set()
         self.lock = asyncio.Lock()
+
+    def reset_failures(self) -> None:
+        """Permet de réessayer les emojis qui avaient échoué (ex. icône publiée entre-temps)."""
+        self.failed.clear()
 
     async def load(self) -> None:
         try:

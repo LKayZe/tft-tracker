@@ -3,6 +3,8 @@ import asyncio
 import os
 import sys
 
+import discord
+
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -61,6 +63,9 @@ class FakeData:
 
     def companion_icon(self, comp):
         return "https://x/companion.png"
+
+    def save_match(self, match):
+        self.saved = match["metadata"]["match_id"]
 
 
 class FakeEmojis:
@@ -309,3 +314,62 @@ def test_riot_spectator_falls_back_to_lol():
     assert r.spectator_mode == "lol"
     assert sum("/spectator/tft/" in p for p in r.paths) == 1   # on ne réessaie pas TFT à chaque appel
     assert r.paths[-1] == "/lol/spectator/v5/active-games/by-summoner/p"
+
+
+def test_fallback_names_unreal_engine_sets():
+    cases = {
+        "DA_Galio19": "Galio", "DA_TwistedFate19_UniqueTrait": "Twisted Fate", "DA_Mosher19_Emblem": "Emblème Mosher",
+        "DA_RnB19": "R&B", "DA_KSante19": "K'Santé", "DA_18_Elderwood": "Elderwood",
+        "TFT16_KobukoYuumi": "Kobuko Yuumi", "TFT_Item_InfinityEdge": "Infinity Edge",
+    }
+    for api, expected in cases.items():
+        assert fallback_name(api) == expected, api
+
+
+def test_square_icon_prefers_square_files():
+    from tracker.assets import square_icon
+    set18 = {"icon": "{f3b734c3102f71ed}",
+             "squareIcon": "assets/characters/tft18_gromp/skins/base/images/t_18_gromp_teamplannersplash.tex",
+             "tileIcon": "assets/characters/tft18_gromp/tft18_gromp_square.tex"}
+    assert square_icon(set18).endswith("tft18_gromp_square.tex")
+    assert square_icon({"icon": "{abc}"}) is None
+
+
+def test_items_fall_back_one_by_one_and_damage_hidden():
+    class PartialEmojis(FakeEmojis):
+        async def from_url(self, prefix, api, url):
+            return "" if "Emblem" in api else await super().from_url(prefix, api, url)
+
+    m = make_match()
+    me = m["info"]["participants"][0]
+    me["units"][1]["itemNames"] = ["TFT_Item_BlueBuff", "DA_Mosher19_Emblem"]
+    me["total_damage_to_players"] = 0
+    emb = asyncio.run(embeds.result_embed(m, PUUID, "euw1", FakeData(), PartialEmojis(),
+                                          before=None, after=None, delta=None))
+    assert "<:i_BlueBuff:1> (Emblème Mosher)" in emb.description
+    assert "dégâts" not in emb.description
+
+
+def test_parse_result_card():
+    emb = discord.Embed(title="az az#AZY — 3e place")
+    emb.set_footer(text="EUW | Ranked TFT | EUW1_8063150009")
+    assert embeds.parse_result_card(emb) == ("EUW1_8063150009", "az az#AZY")
+    live = discord.Embed(title="🎮 Ranked TFT en cours")
+    live.set_footer(text="EUW | Ranked TFT | EUW1_1")
+    assert embeds.parse_result_card(live) is None
+
+
+def test_db_migration_and_stored_ranks(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)   # base créée par la 1re version, sans les colonnes de rang
+    old.execute("CREATE TABLE results (match_id TEXT, puuid TEXT, placement INTEGER, lp_delta INTEGER, "
+                "played_at REAL, PRIMARY KEY (match_id, puuid))")
+    old.execute("INSERT INTO results VALUES ('EUW1_1', 'p', 3, NULL, 0)")
+    old.commit()
+    old.close()
+    db = Database(path)
+    assert db.get_result("EUW1_1", "p")["rank_after"] is None          # ancienne ligne : inconnu
+    db.add_result("EUW1_2", "p", 2, 15, 0, {"tier": "GOLD"}, None, "note")
+    r = db.get_result("EUW1_2", "p")
+    assert r["rank_before"] == '{"tier": "GOLD"}' and r["rank_after"] == "null" and r["rank_note"] == "note"

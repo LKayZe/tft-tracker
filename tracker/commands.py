@@ -1,6 +1,7 @@
 """Commandes slash."""
 from __future__ import annotations
 
+import json
 import logging
 from urllib.parse import quote
 from typing import TYPE_CHECKING
@@ -204,6 +205,7 @@ def register(bot: "TrackerBot") -> None:
         if not match:
             await inter.followup.send("Aucune ranked récente trouvée.")
             return
+        bot.data.save_match(match)
         saved = bot.db.get_result(match["metadata"]["match_id"], puuid)
         delta = saved["lp_delta"] if saved else None
         note = (f"Variation enregistrée : {delta:+d} LP" if delta is not None
@@ -212,3 +214,60 @@ def register(bot: "TrackerBot") -> None:
                                         before=None, after=entry, delta=None, rank_note=note,
                                         display_name=f"{player['game_name']}#{player['tag_line']}")
         await inter.followup.send(embed=emb)
+
+
+    @tree.command(name="refresh", description="Régénérer les dernières cartes de résultat de ce salon")
+    @app_commands.guild_only()
+    @app_commands.describe(nombre="Nombre de cartes à régénérer (1 à 20, par défaut 5)")
+    async def refresh(inter: discord.Interaction, nombre: app_commands.Range[int, 1, 20] = 5):
+        await inter.response.defer(ephemeral=True, thinking=True)
+        await bot.data.refresh(force=True)      # retélécharge noms et icônes (au plus toutes les 10 min)
+        bot.emoji_mgr.reset_failures()
+        done, skipped = 0, []
+        async for msg in inter.channel.history(limit=200):
+            if done >= nombre:
+                break
+            if msg.author.id != bot.user.id or not msg.embeds:
+                continue
+            card = embeds.parse_result_card(msg.embeds[0])
+            if not card:
+                continue                               # pas une carte de résultat
+            match_id, riot_id = card
+            player = find_player(inter, riot_id)
+            if not player:
+                skipped.append(f"{riot_id} (plus suivi)")
+                continue
+            try:
+                match = await bot.riot.match(match_id, player["platform"])
+            except RiotError as exc:
+                skipped.append(f"{riot_id} (API Riot {exc.status})")
+                continue
+            if not match:
+                skipped.append(f"{riot_id} (match introuvable)")
+                continue
+            bot.data.save_match(match)
+            res = bot.db.get_result(match_id, player["puuid"])
+            if res is not None and res["rank_after"] is not None:
+                before, after = json.loads(res["rank_before"]), json.loads(res["rank_after"])
+                delta, note = res["lp_delta"], res["rank_note"]
+            else:                                      # ancienne carte : rang de l'époque non enregistré
+                before, delta = None, res["lp_delta"] if res is not None else None
+                try:
+                    after = await bot.riot.ranked_entry(player["puuid"], player["platform"])
+                except RiotError:
+                    after = None
+                note = (f"Variation enregistrée : {delta:+d} LP" if delta is not None else None)
+            new = await embeds.result_embed(match, player["puuid"], player["platform"], bot.data, bot.emoji_mgr,
+                                            before=before, after=after, delta=delta, rank_note=note,
+                                            display_name=f"{player['game_name']}#{player['tag_line']}")
+            try:
+                await msg.edit(embed=new)
+                done += 1
+            except discord.HTTPException as exc:
+                skipped.append(f"{riot_id} (édition refusée : {exc.status})")
+        text = f"✅ {done} carte(s) régénérée(s)."
+        if skipped:
+            text += "\nIgnorées : " + ", ".join(skipped)
+        if not done and not skipped:
+            text = "Aucune carte de résultat trouvée dans les 200 derniers messages de ce salon."
+        await inter.followup.send(text, ephemeral=True)

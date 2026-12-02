@@ -161,6 +161,7 @@ class Poller:
                 self.db.drop_pending(match_id, puuid)
             return
 
+        self.data.save_match(match)
         info = match["info"]
         if info.get("queue_id") != RANKED_TFT_QUEUE or not any(x["puuid"] == puuid for x in info["participants"]):
             self.db.drop_pending(match_id, puuid)
@@ -190,7 +191,7 @@ class Poller:
         self.db.save_rank(puuid, after)
         placement = next(x for x in info["participants"] if x["puuid"] == puuid).get("placement", 8)
         played_at = (info.get("game_datetime") or time.time() * 1000) / 1000
-        self.db.add_result(match_id, puuid, placement, delta, played_at)
+        self.db.add_result(match_id, puuid, placement, delta, played_at, before, after, note)
         self.db.drop_pending(match_id, puuid)
         self.db.set_last_match(puuid, match_id)
 

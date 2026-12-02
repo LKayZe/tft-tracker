@@ -1,6 +1,7 @@
 """Stockage SQLite (un seul fichier : data/tracker.db)."""
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
@@ -62,6 +63,11 @@ class Database:
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        # Migrations : colonnes ajoutées après la première version
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(results)")}
+        for col in ("rank_before", "rank_after", "rank_note"):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE results ADD COLUMN {col} TEXT")
         self.conn.commit()
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
@@ -183,11 +189,13 @@ class Database:
             "SELECT 1 FROM results WHERE match_id = ? AND puuid = ?", (match_id, puuid)
         ).fetchone() is not None
 
-    def add_result(self, match_id: str, puuid: str, placement: int, delta: int | None, played_at: float):
+    def add_result(self, match_id: str, puuid: str, placement: int, delta: int | None, played_at: float,
+                   before: dict | None = None, after: dict | None = None, note: str | None = None):
+        # json.dumps(None) == "null" : NULL en base veut dire « rang non enregistré » (anciennes lignes)
         self._exec(
-            "INSERT OR REPLACE INTO results (match_id, puuid, placement, lp_delta, played_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (match_id, puuid, placement, delta, played_at),
+            "INSERT OR REPLACE INTO results (match_id, puuid, placement, lp_delta, played_at, "
+            "rank_before, rank_after, rank_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (match_id, puuid, placement, delta, played_at, json.dumps(before), json.dumps(after), note),
         )
 
     def get_result(self, match_id: str, puuid: str) -> sqlite3.Row | None:
