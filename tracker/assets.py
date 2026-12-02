@@ -44,7 +44,7 @@ def plugin_asset_url(path: str | None) -> str | None:
 
 # Noms connus que la mise en forme automatique rendrait mal
 SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSai": "Rek'Sai",
-                 "KaiSa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
+                 "KaiSa": "Kai'Sa", "Kaisa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
                  "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench"}
 
 
@@ -57,7 +57,8 @@ def fallback_name(api_name: str) -> str:
     """
     name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
     name = re.sub(r"^(Item|Augment|\d+)_", "", name)
-    name = re.sub(r"_?UniqueTrait\d*", "", name)
+    name = re.sub(r"_?(Unique|RisingStar)Trait\d*", "", name)        # traits propres à une unité
+    name = re.sub(r"^Component_", "", name)                          # composants d'objets
     name = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", name)          # Galio19 -> Galio
     words = []
     for part in filter(None, name.split("_")):

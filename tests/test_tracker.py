@@ -325,6 +325,8 @@ def test_fallback_names_unreal_engine_sets():
         "DA_Galio19": "Galio", "DA_TwistedFate19_UniqueTrait": "Twisted Fate", "DA_Mosher19_Emblem": "Emblème Mosher",
         "DA_RnB19": "R&B", "DA_KSante19": "K'Santé", "DA_18_Elderwood": "Elderwood",
         "TFT16_KobukoYuumi": "Kobuko Yuumi", "TFT_Item_InfinityEdge": "Infinity Edge",
+        "DA_Kaisa19": "Kai'Sa", "DA_19_Ahri": "Ahri", "DA_Seraphine19_RisingStarTrait": "Seraphine",
+        "DA_Component_RecurveBow": "Recurve Bow", "DA_Akali_TrueDamage19": "Akali True Damage",
     }
     for api, expected in cases.items():
         assert fallback_name(api) == expected, api
