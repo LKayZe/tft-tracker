@@ -31,6 +31,7 @@ class Poller:
         self.history_every = history_every
         self.cycle = 0
         self.spectator_off_until = 0.0   # Riot refuse parfois spectator-tft (403)
+        self.last_invalid_try = 0.0
 
     @property
     def spectator_enabled(self) -> bool:
@@ -38,6 +39,9 @@ class Poller:
 
     async def tick(self) -> None:
         self.cycle += 1
+        if self.riot.key_invalid and time.time() - self.last_invalid_try < 600:
+            return                      # clé refusée : on ne martèle pas l'API, essai toutes les 10 min
+        self.last_invalid_try = time.time() if self.riot.key_invalid else 0.0
         await self.data.refresh()
         new_live: dict[str, list] = defaultdict(list)
         live_games: dict[str, dict] = {}

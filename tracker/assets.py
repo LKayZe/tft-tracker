@@ -18,17 +18,18 @@ from PIL import Image, ImageDraw
 log = logging.getLogger(__name__)
 
 CDRAGON = "https://raw.communitydragon.org/latest"
+CDRAGON_PBE = "https://raw.communitydragon.org/pbe"   # serveur de test : souvent en avance sur un nouveau set
 COMPANIONS_URL = f"{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/companions.json"
 RANK_EMBLEM_URL = f"{CDRAGON}/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-{{tier}}.png"
 CACHE_HOURS = 12
 
 
-def game_asset_url(path: str | None) -> str | None:
+def game_asset_url(path: str | None, base: str = CDRAGON) -> str | None:
     """'ASSETS/Characters/X/HUD/X_Square.TFT_Set16.tex' -> URL .png CommunityDragon."""
-    if not path:
+    if not path or path.startswith("{"):      # « {hash} » : chemin inconnu de CommunityDragon
         return None
     p = re.sub(r"\.(tex|dds)$", ".png", path.lower())
-    return f"{CDRAGON}/game/{p}"
+    return f"{base}/game/{p}"
 
 
 def plugin_asset_url(path: str | None) -> str | None:
@@ -129,24 +130,16 @@ class GameData:
             return
         if force:
             self.forced_at = time.time()
-        data = await self._cached_json(f"{CDRAGON}/cdragon/tft/{self.lang}.json",
-                                       f"cdragon_tft_{self.lang}.json", force)
-        if data:
-            for item in data.get("items", []):
-                if item.get("apiName"):
-                    self.items[item["apiName"]] = {"name": item.get("name") or fallback_name(item["apiName"]),
-                                                  "icon": game_asset_url(item.get("icon")) if not str(item.get("icon", "")).startswith("{") else None}
-            for s in data.get("setData", []):
-                for c in s.get("champions", []):
-                    if c.get("apiName"):
-                        self.units[c["apiName"]] = {
-                            "name": c.get("name") or fallback_name(c["apiName"]),
-                            "icon": game_asset_url(square_icon(c)),
-                        }
-                for t in s.get("traits", []):
-                    if t.get("apiName"):
-                        self.traits[t["apiName"]] = {"name": t.get("name") or fallback_name(t["apiName"]),
-                                                     "icon": game_asset_url(t.get("icon"))}
+        # 1) données du jeu en ligne ; 2) PBE pour compléter ce que « latest » ne connaît pas encore
+        units, items, traits = {}, {}, {}
+        for base, filename in ((CDRAGON, f"cdragon_tft_{self.lang}.json"),
+                               (CDRAGON_PBE, f"cdragon_tft_pbe_{self.lang}.json")):
+            data = await self._cached_json(f"{base}/cdragon/tft/{self.lang}.json", filename, force)
+            if data:
+                self._ingest(data, base, units, items, traits)
+            del data
+        if units or items or traits:
+            self.units, self.items, self.traits = units, items, traits
         comps = await self._cached_json(COMPANIONS_URL, "companions.json", force)
         if comps:
             self.companions = {c["contentId"]: plugin_asset_url(c.get("loadoutsIcon"))
@@ -154,6 +147,26 @@ class GameData:
         self.loaded_at = time.time()
         log.info("Données TFT : %d unités, %d objets, %d traits, %d tacticiens",
                  len(self.units), len(self.items), len(self.traits), len(self.companions))
+
+    @staticmethod
+    def _ingest(data: dict, base: str, units: dict, items: dict, traits: dict) -> None:
+        """Ajoute les entrées absentes (la première source chargée reste prioritaire)."""
+        for item in data.get("items", []):
+            api = item.get("apiName")
+            if api and api not in items:
+                items[api] = {"name": item.get("name") or fallback_name(api),
+                              "icon": game_asset_url(item.get("icon"), base)}
+        for st in data.get("setData", []):
+            for c in st.get("champions", []):
+                api = c.get("apiName")
+                if api and (api not in units or not units[api]["icon"]):
+                    units[api] = {"name": c.get("name") or fallback_name(api),
+                                  "icon": game_asset_url(square_icon(c), base)}
+            for t in st.get("traits", []):
+                api = t.get("apiName")
+                if api and api not in traits:
+                    traits[api] = {"name": t.get("name") or fallback_name(api),
+                                   "icon": game_asset_url(t.get("icon"), base)}
 
     def unit(self, api: str) -> dict:
         return self.units.get(api) or {"name": fallback_name(api), "icon": None}

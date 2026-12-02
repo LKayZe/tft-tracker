@@ -51,12 +51,17 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 
 ## Bon à savoir
 
-- **Clé Riot de dev = 24 h.** Quand elle expire, la console affiche « Clé Riot refusée ». Régénère-la sur developer.riotgames.com,
-  remplace-la dans `.env` et relance le bot. Avec la *Personal API Key* (une fois acceptée), plus besoin.
+- **Clé Riot de dev = 24 h.** Environ 3 h avant l'expiration, le bot poste une alerte (avec mention) sur le serveur
+  configuré par `KEY_ALERT_GUILD_ID`, puis une autre si la clé expire. Régénère-la sur developer.riotgames.com,
+  colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage, et confirme dans Discord.
+  Une clé qui marche encore après 25 h est considérée comme permanente (clé personnelle) : plus d'alertes.
 - **Délai** : le bot vérifie toutes les 60 s (`POLL_SECONDS`). La carte de résultat arrive en général 1 à 5 min après la fin de la game,
   le temps que Riot publie le match et mette à jour les LP.
 - **Calcul des LP** : l'API Riot ne donne pas les LP d'une game. Le bot note le rang au lancement de la game et le compare à celui
   d'après (promotions et rétrogradations comprises). S'il a raté une game, il la rattrape via l'historique.
+- **Nouveau set** : noms et icônes viennent de CommunityDragon (version en ligne, complétée par le PBE).
+  Le jour de la sortie d'un set, il peut ne pas être encore publié : le bot affiche alors un nom de secours
+  (« Galio » pour `DA_Galio19`) et pas d'icône, puis se met à jour tout seul (`/refresh` pour les anciennes cartes).
 - **Icônes** : le bot crée lui-même ses emojis (unités, objets, rangs) au fil des games. La toute première carte peut donc prendre
   un peu plus de temps. Les noms et icônes viennent de CommunityDragon et se mettent à jour automatiquement à chaque nouveau set.
 - **Données** : tout est stocké dans `data/tracker.db` (SQLite). Pour déménager le bot sur un serveur, copie le dossier `data/`.

@@ -80,6 +80,10 @@ class FakeEmojis:
 
 
 class FakeRiot:
+    key_invalid = False
+    last_ok = 0.0
+    api_key = "RGAPI-old"
+
     def __init__(self):
         self.live = None
         self.entry = {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 4, "wins": 10, "losses": 10,
@@ -373,3 +377,94 @@ def test_db_migration_and_stored_ranks(tmp_path):
     db.add_result("EUW1_2", "p", 2, 15, 0, {"tier": "GOLD"}, None, "note")
     r = db.get_result("EUW1_2", "p")
     assert r["rank_before"] == '{"tier": "GOLD"}' and r["rank_after"] == "null" and r["rank_note"] == "note"
+
+
+# ---------------------------------------------------------------- clé Riot
+class AlertChannel(FakeChannel):
+    async def send(self, content=None, embed=None, allowed_mentions=None):
+        self.sent.append(content)
+
+
+def make_keywatch(tmp_path, key="RGAPI-old"):
+    from tracker.keywatch import KeyWatch
+    env = tmp_path / ".env"
+    env.write_text(f"DISCORD_TOKEN=x\nRIOT_API_KEY={key}\n")
+    db = Database(str(tmp_path / "t.db"))
+    db.set_channel(1187178196219723907, 555)
+    riot, channel = FakeRiot(), AlertChannel()
+    riot.api_key = key
+    kw = KeyWatch(FakeClient(channel), db, riot, str(env), 1187178196219723907, 386870742811410434)
+    return kw, riot, channel, env
+
+
+def test_key_alerts_before_and_at_expiry_then_confirms(tmp_path):
+    import os
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    t0 = os.path.getmtime(env)
+    riot.last_ok = t0 + 60
+    asyncio.run(kw.check(now=t0 + 3600))                  # 1 h : rien
+    asyncio.run(kw.check(now=t0 + 20 * 3600))             # 20 h : rien
+    assert channel.sent == []
+    asyncio.run(kw.check(now=t0 + 21 * 3600 + 60))        # 21 h : alerte ~3 h avant
+    asyncio.run(kw.check(now=t0 + 22 * 3600))             # pas de doublon
+    assert len(channel.sent) == 1
+    assert channel.sent[0].startswith("<@386870742811410434> ⏰") and f"<t:{int(t0 + 86400)}:t>" in channel.sent[0]
+
+    riot.key_invalid = True                               # 24 h : Riot refuse la clé
+    asyncio.run(kw.check(now=t0 + 24 * 3600 + 60))
+    asyncio.run(kw.check(now=t0 + 24 * 3600 + 120))
+    assert len(channel.sent) == 2 and "a expiré" in channel.sent[1]
+
+    env.write_text("DISCORD_TOKEN=x\nRIOT_API_KEY=RGAPI-new\n")   # l'utilisateur colle la nouvelle clé
+    os.utime(env, (t0 + 25 * 3600, t0 + 25 * 3600))
+    asyncio.run(kw.check(now=t0 + 25 * 3600 + 10))
+    assert riot.api_key == "RGAPI-new" and riot.key_invalid is False
+    assert len(channel.sent) == 2                         # pas encore d'appel réussi avec la nouvelle clé
+    riot.last_ok = t0 + 25 * 3600 + 30
+    asyncio.run(kw.check(now=t0 + 25 * 3600 + 60))
+    assert len(channel.sent) == 3 and "Nouvelle clé" in channel.sent[2] and "<@" not in channel.sent[2]
+
+
+def test_permanent_key_stops_alerting(tmp_path):
+    import os
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    t0 = os.path.getmtime(env)
+    riot.last_ok = t0 + 24 * 3600 + 3600                  # marche encore 25 h après
+    asyncio.run(kw.check(now=t0 + 26 * 3600))
+    assert kw.db.get_meta("key_state") == "permanent"
+    for h in (45, 46, 47, 70):
+        asyncio.run(kw.check(now=t0 + h * 3600))
+    assert channel.sent == []
+
+
+def test_riot_403_marks_key_invalid_except_spectator():
+    from tracker.riot import RiotClient, RiotError
+
+    class Resp:
+        def __init__(self, status):
+            self.status, self.headers = status, {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def text(self):
+            return "Forbidden"
+
+    class Session:
+        def get(self, url, **kw):
+            return Resp(403)
+
+    r = RiotClient("k", Session())
+    try:
+        asyncio.run(r._get("euw1", "/lol/spectator/tft/v5/active-games/by-puuid/p"))
+    except RiotError:
+        pass
+    assert r.key_invalid is False                          # refus du spectator = politique, pas expiration
+    try:
+        asyncio.run(r._get("euw1", "/tft/league/v1/by-puuid/p"))
+    except RiotError:
+        pass
+    assert r.key_invalid is True

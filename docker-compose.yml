@@ -4,6 +4,7 @@ services:
     env_file: .env
     volumes:
       - ./data:/app/data
+      - ./.env:/app/.env:ro      # lu à chaud : une nouvelle clé Riot est prise en compte sans redémarrage
     restart: unless-stopped
     logging:
       driver: json-file

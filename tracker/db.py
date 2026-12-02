@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS live_messages (
     message_id INTEGER NOT NULL,
     PRIMARY KEY (game_key, guild_id)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS results (
     match_id  TEXT NOT NULL,
     puuid     TEXT NOT NULL,
@@ -74,6 +78,15 @@ class Database:
         cur = self.conn.execute(sql, args)
         self.conn.commit()
         return cur
+
+    # --- réglages divers (clé/valeur) ---
+    def get_meta(self, key: str) -> str | None:
+        row = self._exec("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self._exec("INSERT INTO meta (key, value) VALUES (?, ?) "
+                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
 
     # --- guildes ---
     def set_channel(self, guild_id: int, channel_id: int) -> None:

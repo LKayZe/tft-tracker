@@ -25,6 +25,9 @@ class Config:
     data_dir: str
     cdragon_lang: str
     dev_guild_id: int | None
+    key_alert_guild_id: int | None
+    key_alert_user_id: int | None
+    env_path: str
 
     @classmethod
     def load(cls) -> "Config":
@@ -48,4 +51,8 @@ class Config:
             data_dir=data_dir,
             cdragon_lang=os.getenv("CDRAGON_LANG", "fr_fr").strip() or "fr_fr",
             dev_guild_id=int(dev_guild) if dev_guild else None,
+            # Alertes d'expiration de la clé Riot (valeurs par défaut : serveur et compte de KayZe)
+            key_alert_guild_id=_int("KEY_ALERT_GUILD_ID", 1187178196219723907) or None,
+            key_alert_user_id=_int("KEY_ALERT_USER_ID", 386870742811410434) or None,
+            env_path=os.path.abspath(os.getenv("ENV_FILE", ".env")),
         )

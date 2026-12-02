@@ -80,6 +80,7 @@ class RiotClient:
         self.session = session
         self.limiters: dict[str, RateLimiter] = {}
         self.key_invalid = False
+        self.last_ok = 0.0            # dernier appel réussi (time.time())
         self.spectator_mode = "tft"   # "tft" puis "lol" si spectator-tft est refusé
 
     async def _get(self, host: str, path: str, params: dict | None = None, *, allow_404=True):
@@ -94,19 +95,21 @@ class RiotClient:
                     headers={"X-Riot-Token": self.api_key},
                     timeout=aiohttp.ClientTimeout(total=15),
                 ) as resp:
-                    if resp.status == 200:
+                    if resp.status == 200 or (resp.status == 404 and allow_404):
                         self.key_invalid = False
-                        return await resp.json()
-                    if resp.status == 404 and allow_404:
-                        return None
+                        self.last_ok = time.time()
+                        return await resp.json() if resp.status == 200 else None
                     if resp.status == 429:
                         retry = float(resp.headers.get("Retry-After", "5"))
                         log.warning("Rate limit Riot atteint, pause de %.0fs", retry)
                         await asyncio.sleep(retry + 0.5)
                         continue
-                    if resp.status == 401:
+                    # 401, ou 403 sur un endpoint autorisé (le spectator peut être refusé par la politique
+                    # de la clé sans qu'elle soit expirée) : la clé n'est plus valable
+                    if resp.status == 401 or (resp.status == 403 and "/spectator/" not in path):
                         if not self.key_invalid:
-                            log.error("Clé Riot absente ou mal formée (401) : vérifie RIOT_API_KEY dans .env.")
+                            log.error("Clé Riot refusée (%s) : expirée ou invalide. Régénère-la et mets à jour "
+                                      ".env (rechargé automatiquement).", resp.status)
                         self.key_invalid = True
                     if resp.status >= 500 and attempt < 3:
                         await asyncio.sleep(2 * (attempt + 1))
