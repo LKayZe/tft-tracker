@@ -15,6 +15,8 @@ import aiohttp
 import discord
 from PIL import Image, ImageDraw
 
+from .explore import ExploreIcons
+
 log = logging.getLogger(__name__)
 
 CDRAGON = "https://raw.communitydragon.org/latest"
@@ -90,6 +92,24 @@ class GameData:
         self.companions: dict[str, str] = {}
         self.loaded_at = 0.0
         self.forced_at = 0.0
+        self.explore = ExploreIcons(session)
+
+    async def fill_icons(self, units: list[str], items: list[str], set_number: int | None) -> None:
+        """Complète les icônes manquantes (set tout juste sorti) depuis explore.communitydragon.org."""
+        if not set_number:
+            return
+        for api in units:
+            entry = self.unit(api)
+            if not entry["icon"]:
+                url = await self.explore.unit_icon(api, set_number)
+                if url:
+                    self.units[api] = {**entry, "icon": url}
+        for api in items:
+            entry = self.item(api)
+            if not entry["icon"] and api.endswith("_Emblem"):
+                url = await self.explore.emblem_icon(api, set_number)
+                if url:
+                    self.items[api] = {**entry, "icon": url}
 
     def save_match(self, match: dict, keep: int = 30) -> None:
         """Garde une copie brute des derniers matchs dans data/matches (utile pour le diagnostic)."""

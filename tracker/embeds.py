@@ -94,6 +94,10 @@ async def result_embed(
     info = match["info"]
     me = next(p for p in info["participants"] if p["puuid"] == puuid)
     placement = int(me.get("placement") or 8)
+    if hasattr(data, "fill_icons"):     # icônes d'un set que l'ancien export ne connaît pas encore
+        units_api = [u.get("character_id", "") for u in me.get("units") or []]
+        items_api = [i for u in me.get("units") or [] for i in u.get("itemNames") or []]
+        await data.fill_icons(units_api, items_api, info.get("tft_set_number"))
     name = display_name or f"{me.get('riotIdGameName', '?')}#{me.get('riotIdTagline', '?')}"
 
     stats = [f"⏱️ Durée : {fmt_duration(info.get('game_length', 0))}", f"Niveau {me.get('level', '?')}"]

@@ -1,0 +1,130 @@
+"""Icônes du set en cours depuis explore.communitydragon.org.
+
+Depuis le passage de TFT sous Unreal Engine, CommunityDragon publie les nouveaux sets dans un
+nouvel explorateur, avant (ou à la place de) l'ancien export JSON. On y trouve notamment :
+  tft/plugins/gamefeatures/set_19/content/champions/galio/ui/t_19_galio_teamplanner_portrait.png
+  tft/plugins/gamefeatures/set_19/content/traits/_traiticons/iconitem/t_mosher19_emblem.png
+Les listings de dossiers sont disponibles en JSON (/json/<chemin>/), ce qui évite de
+télécharger l'index complet. Tout est mis en cache pour ménager leur serveur.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+EXPLORE = "https://explore.communitydragon.org"
+CHANNELS = ("latest", "pbe")          # « latest » d'abord, le PBE en secours
+LISTING_TTL = 6 * 3600
+HEADERS = {"User-Agent": "TFT-LP-Tracker (bot Discord privé, cache 6 h)"}
+
+# Ordre de préférence des fichiers d'un dossier champions/<nom>/ui/
+PORTRAIT_PATTERNS = [r"_teamplanner_portrait\.png$", r"teamplanner_\d+x\d+\.png$", r"portrait_\d+x\d+\.png$",
+                     r"_mobile(_\d+x\d+)?\.png$", r"_pc\d*\.png$"]
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def unit_key(api_name: str) -> str:
+    """'DA_Galio19' -> 'galio', 'DA_19_Ahri' -> 'ahri', 'DA_Seraphine19_Indie' -> 'seraphineindie'."""
+    name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
+    name = re.sub(r"^\d+_", "", name)
+    return _norm(re.sub(r"\d+", "", name))
+
+
+def match_folder(api_name: str, folders: list[str]) -> str | None:
+    """Dossier champions/<x> correspondant à une unité (égalité, sinon plus long préfixe commun)."""
+    key = unit_key(api_name)
+    by_norm = {_norm(f): f for f in folders}
+    if key in by_norm:
+        return by_norm[key]
+    candidates = [n for n in by_norm if len(n) >= 3 and (key.startswith(n) or n.startswith(key))]
+    return by_norm[max(candidates, key=len)] if candidates else None
+
+
+def pick_portrait(files: list[str]) -> str | None:
+    pngs = [f for f in files if f.endswith(".png")]
+    for pattern in PORTRAIT_PATTERNS:
+        for f in pngs:
+            if re.search(pattern, f):
+                return f
+    return None
+
+
+def emblem_file(api_name: str, files: list[str]) -> str | None:
+    """'DA_Mosher19_Emblem' -> 't_mosher19_emblem.png' (ou 't_mosher_emblem.png')."""
+    m = re.match(r"^(?:DA_|TFT\d*_)?(.+?)_Emblem$", api_name)
+    if not m:
+        return None
+    trait = m.group(1).lower()
+    trait_no_set = re.sub(r"\d+$", "", trait)
+    for candidate in (f"t_{trait}_emblem.png", f"t_{trait_no_set}_emblem.png"):
+        if candidate in files:
+            return candidate
+    return None
+
+
+class ExploreIcons:
+    def __init__(self, session: aiohttp.ClientSession):
+        self.session = session
+        self.listings: dict[str, tuple[float, list[str]]] = {}
+        self.resolved: dict[str, tuple[float, str | None]] = {}
+
+    async def _list(self, channel: str, path: str) -> list[str]:
+        key = f"{channel}/{path}"
+        cached = self.listings.get(key)
+        if cached and time.time() - cached[0] < LISTING_TTL:
+            return cached[1]
+        names: list[str] = []
+        try:
+            async with self.session.get(f"{EXPLORE}/json/tft/{channel}/{path}", headers=HEADERS,
+                                        timeout=aiohttp.ClientTimeout(total=20)) as r:
+                if r.status == 200:
+                    names = [e["name"] for e in await r.json(content_type=None) if e.get("name")]
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            log.debug("Listing explore %s : %s", key, exc)
+        self.listings[key] = (time.time(), names)
+        return names
+
+    async def _resolve(self, cache_key: str, finder) -> str | None:
+        cached = self.resolved.get(cache_key)
+        if cached and (cached[1] or time.time() - cached[0] < LISTING_TTL):
+            return cached[1]
+        url = None
+        for channel in CHANNELS:
+            url = await finder(channel)
+            if url:
+                break
+        self.resolved[cache_key] = (time.time(), url)
+        return url
+
+    async def unit_icon(self, api_name: str, set_number: int) -> str | None:
+        root = f"tft/plugins/gamefeatures/set_{set_number}/content/champions/"
+
+        async def finder(channel: str) -> str | None:
+            folder = match_folder(api_name, await self._list(channel, root))
+            if not folder:
+                return None
+            for sub in ("ui/", ""):
+                f = pick_portrait(await self._list(channel, f"{root}{folder}/{sub}"))
+                if f:
+                    return f"{EXPLORE}/tft/{channel}/{root}{folder}/{sub}{f}"
+            return None
+
+        return await self._resolve(f"unit:{set_number}:{api_name}", finder)
+
+    async def emblem_icon(self, api_name: str, set_number: int) -> str | None:
+        root = f"tft/plugins/gamefeatures/set_{set_number}/content/traits/_traiticons/iconitem/"
+
+        async def finder(channel: str) -> str | None:
+            f = emblem_file(api_name, await self._list(channel, root))
+            return f"{EXPLORE}/tft/{channel}/{root}{f}" if f else None
+
+        return await self._resolve(f"emblem:{set_number}:{api_name}", finder)

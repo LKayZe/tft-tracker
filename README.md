@@ -59,9 +59,10 @@ Tu dois voir `Connecté en tant que ...` dans la console.
   le temps que Riot publie le match et mette à jour les LP.
 - **Calcul des LP** : l'API Riot ne donne pas les LP d'une game. Le bot note le rang au lancement de la game et le compare à celui
   d'après (promotions et rétrogradations comprises). S'il a raté une game, il la rattrape via l'historique.
-- **Nouveau set** : noms et icônes viennent de CommunityDragon (version en ligne, complétée par le PBE).
-  Le jour de la sortie d'un set, il peut ne pas être encore publié : le bot affiche alors un nom de secours
-  (« Galio » pour `DA_Galio19`) et pas d'icône, puis se met à jour tout seul (`/refresh` pour les anciennes cartes).
+- **Nouveau set** : noms et icônes viennent de CommunityDragon. Depuis Unreal Engine, les nouveaux sets sont
+  d'abord publiés sur explore.communitydragon.org : le bot y prend les portraits d'unités et les emblèmes
+  quand l'ancien export (version en ligne + PBE) ne les a pas encore. Les noms français n'y sont pas : le bot
+  affiche alors un nom de secours (« Galio » pour `DA_Galio19`). `/refresh` met à jour les anciennes cartes.
 - **Icônes** : le bot crée lui-même ses emojis (unités, objets, rangs) au fil des games. La toute première carte peut donc prendre
   un peu plus de temps. Les noms et icônes viennent de CommunityDragon et se mettent à jour automatiquement à chaque nouveau set.
 - **Données** : tout est stocké dans `data/tracker.db` (SQLite). Pour déménager le bot sur un serveur, copie le dossier `data/`.

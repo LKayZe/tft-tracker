@@ -470,3 +470,70 @@ def test_riot_403_marks_key_invalid_except_spectator():
     except RiotError:
         pass
     assert r.key_invalid is True
+
+
+# ---------------------------------------------------------------- icônes explore.communitydragon.org
+FOLDERS_19 = ["ahri", "akali_kda", "akali_truedamage", "camille_", "chogath", "galio", "ksante", "leesin",
+              "missfortune", "renataglasc", "seraphine", "twisted_fate", "vi", "viego"]
+
+
+def test_explore_unit_folder_matching():
+    from tracker.explore import match_folder
+    cases = {"DA_19_Ahri": "ahri", "DA_AkaliKDA19": "akali_kda", "DA_Akali_TrueDamage19": "akali_truedamage",
+             "DA_Camille19": "camille_", "DA_KSante19": "ksante", "DA_LeeSin19": "leesin", "DA_Vi19": "vi",
+             "DA_Viego19": "viego", "DA_Seraphine19_Indie": "seraphine", "DA_TwistedFate19": "twisted_fate",
+             "DA_MissFortune19": "missfortune", "DA_Gromp18_AP": None}
+    for api, folder in cases.items():
+        assert match_folder(api, FOLDERS_19) == folder, api
+
+
+def test_explore_portrait_and_emblem_files():
+    from tracker.explore import emblem_file, pick_portrait
+    assert pick_portrait(["t_19_galio_mobile.png", "t_19_galio_teamplanner_portrait.png",
+                          "t_19_galio_teamplanner_splash.png"]) == "t_19_galio_teamplanner_portrait.png"
+    assert pick_portrait(["t_19_akalikda_unlock.png", "t_set19_akali_teamplanner_256x256.png"]) \
+        == "t_set19_akali_teamplanner_256x256.png"
+    files = ["t_bodyguard_emblem.png", "t_mosher19_emblem.png"]
+    assert emblem_file("DA_Mosher19_Emblem", files) == "t_mosher19_emblem.png"
+    assert emblem_file("DA_Bodyguard19_Emblem", files) == "t_bodyguard_emblem.png"
+    assert emblem_file("DA_BlueBuff", files) is None
+
+
+def test_explore_icons_resolve_with_cache():
+    from tracker.explore import ExploreIcons
+    root = "/json/tft/{}/tft/plugins/gamefeatures/set_19/content/"
+    listings = {
+        root.format("pbe") + "champions/": ["galio", "ahri"],
+        root.format("pbe") + "champions/galio/ui/": ["t_19_galio_pc.png", "t_19_galio_teamplanner_portrait.png"],
+        root.format("pbe") + "traits/_traiticons/iconitem/": ["t_mosher19_emblem.png"],
+    }
+    calls = []
+
+    class Resp:
+        def __init__(self, names):
+            self.status = 200 if names is not None else 404
+            self.names = names
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def json(self, content_type=None):
+            return [{"name": n} for n in self.names]
+
+    class Session:
+        def get(self, url, **kw):
+            path = url.replace("https://explore.communitydragon.org", "")
+            calls.append(path)
+            return Resp(listings.get(path))
+
+    ex = ExploreIcons(Session())
+    url = asyncio.run(ex.unit_icon("DA_Galio19", 19))
+    assert url == ("https://explore.communitydragon.org/tft/pbe/tft/plugins/gamefeatures/set_19/content/"
+                   "champions/galio/ui/t_19_galio_teamplanner_portrait.png")
+    n = len(calls)
+    assert asyncio.run(ex.unit_icon("DA_Galio19", 19)) == url and len(calls) == n      # mis en cache
+    assert asyncio.run(ex.emblem_icon("DA_Mosher19_Emblem", 19)).endswith("/iconitem/t_mosher19_emblem.png")
+    assert asyncio.run(ex.unit_icon("DA_Inconnu19", 19)) is None
