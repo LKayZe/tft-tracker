@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installation du serveur pour TFT Tracker (Ubuntu 22.04 / 24.04), une seule fois :
 #   sudo bash setup-server.sh
-# Testé pour Oracle Cloud (Always Free) ; marche aussi sur un VPS Ubuntu classique.
+# Prévu pour AWS EC2 et Oracle Cloud (images Ubuntu) ; marche aussi sur un VPS Ubuntu classique.
 # Le script peut être relancé sans risque : il ne refait que ce qui manque.
 set -euo pipefail
 
@@ -70,7 +70,7 @@ else
   ufw --force enable >/dev/null
 fi
 
-# IP publique : métadonnées DigitalOcean, sinon service externe (Oracle ne l'expose pas en local)
+# IP publique : métadonnées DigitalOcean, sinon service externe (EC2 et Oracle ne l'exposent pas simplement)
 IP=$(curl -fsS -m 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
      || curl -fsS -m 5 https://api.ipify.org 2>/dev/null \
      || curl -fsS -m 5 https://ifconfig.me 2>/dev/null \
