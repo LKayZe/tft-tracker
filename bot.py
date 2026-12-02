@@ -1,0 +1,81 @@
+"""TFT LP Tracker — point d'entrée.  Lancer avec : python bot.py"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import aiohttp
+import discord
+from discord import app_commands
+
+from tracker import commands
+from tracker.assets import EmojiManager, GameData
+from tracker.config import Config
+from tracker.db import Database
+from tracker.poller import Poller
+from tracker.riot import RiotClient
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+logging.getLogger("discord").setLevel(logging.WARNING)
+log = logging.getLogger("tft-tracker")
+
+
+class TrackerBot(discord.Client):
+    def __init__(self, config: Config):
+        super().__init__(intents=discord.Intents.default())
+        self.config = config
+        self.tree = app_commands.CommandTree(self)
+        self.db = Database(config.db_path)
+        self.session: aiohttp.ClientSession | None = None
+        self.poll_task: asyncio.Task | None = None
+
+    async def setup_hook(self) -> None:
+        self.session = aiohttp.ClientSession()
+        self.riot = RiotClient(self.config.riot_api_key, self.session)
+        self.data = GameData(self.session, self.config.data_dir, self.config.cdragon_lang)
+        self.emoji_mgr = EmojiManager(self, self.session)
+        commands.register(self)
+
+        await self.data.refresh(force=True)
+        await self.emoji_mgr.load()
+
+        if self.config.dev_guild_id:
+            guild = discord.Object(id=self.config.dev_guild_id)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+            log.info("Commandes synchronisées sur le serveur de test %s", self.config.dev_guild_id)
+        else:
+            await self.tree.sync()
+            log.info("Commandes synchronisées globalement")
+
+        self.poller = Poller(self, self.db, self.riot, self.data, self.emoji_mgr, self.config.history_every)
+        self.poll_task = asyncio.create_task(self._poll_loop())
+
+    async def _poll_loop(self) -> None:
+        await self.wait_until_ready()
+        while not self.is_closed():
+            try:
+                await self.poller.tick()
+            except Exception:  # noqa: BLE001 — la boucle ne doit jamais mourir
+                log.exception("Erreur dans la boucle de suivi")
+            await asyncio.sleep(self.config.poll_seconds)
+
+    async def on_ready(self) -> None:
+        log.info("Connecté en tant que %s — %d serveur(s), %d joueur(s) suivi(s)",
+                 self.user, len(self.guilds), len(self.db.active_players()))
+
+    async def close(self) -> None:
+        if self.poll_task:
+            self.poll_task.cancel()
+        if self.session:
+            await self.session.close()
+        await super().close()
+
+
+def main() -> None:
+    config = Config.load()
+    TrackerBot(config).run(config.discord_token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()

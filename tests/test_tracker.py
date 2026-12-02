@@ -1,0 +1,311 @@
+"""Tests hors-ligne : faux client Riot + faux Discord. Lancer : python -m pytest -q"""
+import asyncio
+import os
+import sys
+
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from tracker import embeds  # noqa: E402
+from tracker.assets import emoji_name, fallback_name, hexagon_png, to_emoji_png  # noqa: E402
+from tracker.db import Database  # noqa: E402
+from tracker.poller import Poller  # noqa: E402
+from tracker.ranks import absolute_lp, average_rank, lp_delta  # noqa: E402
+
+PUUID = "puuid-moi"
+
+
+def make_match(match_id="EUW1_42", placement=4, queue=1100):
+    return {
+        "metadata": {"match_id": match_id, "participants": [PUUID, "autre"]},
+        "info": {
+            "game_datetime": 1764670000000, "game_length": 2179.4, "queue_id": queue,
+            "participants": [{
+                "puuid": PUUID, "placement": placement, "level": 8, "total_damage_to_players": 87,
+                "riotIdGameName": "Moi", "riotIdTagline": "EUW",
+                "companion": {"content_ID": "91f2e228-4e36-4dad-9a97-36036e3eca36"},
+                "augments": ["TFT_Augment_Foo"],
+                "traits": [
+                    {"name": "TFT16_Yordle", "num_units": 8, "style": 4, "tier_current": 4, "tier_total": 4},
+                    {"name": "TFT16_Defender", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 3},
+                    {"name": "TFT16_StarForger", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                    {"name": "TFT16_Inactive", "num_units": 1, "style": 0, "tier_current": 0, "tier_total": 3},
+                ],
+                "units": [
+                    {"character_id": "TFT16_Lulu", "tier": 2, "itemNames": []},
+                    {"character_id": "TFT16_Rumble", "tier": 3,
+                     "itemNames": ["TFT_Item_BlueBuff", "TFT_Item_RedBuff", "TFT_Item_RedBuff"]},
+                    {"character_id": "TFT16_KobukoYuumi", "tier": 2, "itemNames": []},
+                ],
+            }, {"puuid": "autre", "placement": 1}],
+        },
+    }
+
+
+class FakeData:
+    def __init__(self):
+        self.calls = 0
+
+    async def refresh(self, force=False):
+        self.calls += 1
+
+    def unit(self, api):
+        names = {"TFT16_KobukoYuumi": "Kobuko & Yuumi"}
+        return {"name": names.get(api, fallback_name(api)), "icon": f"https://x/{api}.png"}
+
+    def item(self, api):
+        return {"name": fallback_name(api), "icon": f"https://x/{api}.png"}
+
+    def trait(self, api):
+        return {"name": fallback_name(api), "icon": None}
+
+    def companion_icon(self, comp):
+        return "https://x/companion.png"
+
+
+class FakeEmojis:
+    async def from_url(self, prefix, api, url):
+        return f"<:{emoji_name(prefix, api)}:1>"
+
+    async def rank(self, tier):
+        return f"<:rank_{tier.lower()}:1>" if tier else ""
+
+    def trait_style(self, style):
+        return f"<:trait_{style}:1>"
+
+
+class FakeRiot:
+    def __init__(self):
+        self.live = None
+        self.entry = {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 4, "wins": 10, "losses": 10,
+                      "queueType": "RANKED_TFT"}
+        self.match_obj = None
+        self.ids = []
+
+    async def active_game(self, puuid, platform):
+        return self.live
+
+    async def ranked_entry(self, puuid, platform):
+        return dict(self.entry) if self.entry else None
+
+    async def match_ids(self, puuid, platform, count=5):
+        return self.ids
+
+    async def match(self, mid, platform):
+        return self.match_obj
+
+
+class FakeMessage:
+    def __init__(self, embed, mid):
+        self.embeds = [embed]
+        self.id = mid
+
+    async def edit(self, embed):
+        self.embeds = [embed]
+
+
+class FakeChannel:
+    id = 555
+
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, embed):
+        m = FakeMessage(embed, len(self.sent) + 1)
+        self.sent.append(m)
+        return m
+
+    async def fetch_message(self, mid):
+        return self.sent[mid - 1]
+
+
+class FakeClient:
+    def __init__(self, channel):
+        self.channel = channel
+
+    def get_channel(self, cid):
+        return self.channel if cid == self.channel.id else None
+
+
+# ---------------------------------------------------------------- rangs / LP
+def test_absolute_lp_and_delta():
+    assert absolute_lp("IRON", "IV", 0) == 0
+    assert absolute_lp("PLATINUM", "IV", 4) == 1604
+    assert absolute_lp("MASTER", "I", 50) == 2850
+    # promotion Plat I 90 -> Émeraude IV 10 = +20
+    before = {"tier": "PLATINUM", "rank": "I", "leaguePoints": 90}
+    after = {"tier": "EMERALD", "rank": "IV", "leaguePoints": 10}
+    assert lp_delta(before, after) == 20
+    # démotion Or IV 0 -> Argent I 75 = -25
+    assert lp_delta({"tier": "GOLD", "rank": "IV", "leaguePoints": 0},
+                    {"tier": "SILVER", "rank": "I", "leaguePoints": 75}) == -25
+    assert average_rank([absolute_lp("GOLD", "II", 50)]) == "Or II"
+
+
+def test_emoji_names_valid():
+    for api in ["TFT16_Lulu", "TFT_Item_GuinsoosRageblade", "TFT16_Augment_SomethingVeryVeryLongNameHere_Plus"]:
+        n = emoji_name("i", api)
+        assert 2 <= len(n) <= 32 and n.replace("_", "").isalnum()
+
+
+def test_images():
+    png = hexagon_png((200, 100, 50))
+    assert png[:4] == b"\x89PNG"
+    assert to_emoji_png(png)[:4] == b"\x89PNG"
+
+
+# ---------------------------------------------------------------- embed
+def test_result_embed():
+    before = {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 4}
+    after = {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 14}
+    emb = asyncio.run(embeds.result_embed(
+        make_match(), PUUID, "euw1", FakeData(), FakeEmojis(),
+        before=before, after=after, delta=10, display_name="Moi#EUW"))
+    d = emb.description
+    print("\n" + emb.title + "\n" + d + "\n" + emb.footer.text)
+    assert emb.title == "Moi#EUW — 4e place"
+    assert emb.color.value == embeds.GREEN
+    assert "Platine IV (4 LP) → <:rank_platinum:1> Platine IV (14 LP) (**+10 LP**)" in d
+    assert "Kobuko & Yuumi ⭐⭐" in d and "⭐⭐⭐" in d
+    assert d.index("Yordle") < d.index("Star Forger") < d.index("Defender")
+    assert "Inactive" not in d and "trait_unique" in d and "trait_prismatic" in d
+    assert emb.footer.text == "EUW | Ranked TFT | EUW1_42"
+    assert emb.thumbnail.url == "https://x/companion.png"
+
+
+# ---------------------------------------------------------------- cycle complet
+def test_full_cycle(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    db.upsert_player(PUUID, "Moi", "EUW", "euw1")
+    db.track(1, PUUID, 0)
+    db.set_channel(1, 555)
+    riot, channel = FakeRiot(), FakeChannel()
+    poller = Poller(FakeClient(channel), db, riot, FakeData(), FakeEmojis(), history_every=3)
+
+    # 1) il lance une ranked -> message "en cours"
+    riot.live = {"gameId": 42, "platformId": "EUW1", "gameQueueConfigId": 1100,
+                 "gameStartTime": 1764670000000}
+    asyncio.run(poller.tick())
+    assert len(channel.sent) == 1 and "en cours" in channel.sent[0].embeds[0].title
+    assert db.get_player(PUUID)["lp"] == 4
+
+    # 2) game finie mais Riot n'a pas encore le match -> rien de posté, message live marqué terminé
+    riot.live = None
+    asyncio.run(poller.tick())
+    assert len(channel.sent) == 1
+    assert "terminée" in channel.sent[0].embeds[0].title
+    assert db.pending_for(PUUID)
+
+    # 3) match dispo mais LP pas encore à jour -> on attend
+    riot.match_obj = make_match()
+    asyncio.run(poller.tick())
+    assert len(channel.sent) == 1
+
+    # 4) LP à jour (+10, 1 game de plus) -> carte de résultat
+    riot.entry.update(leaguePoints=14, wins=11)
+    asyncio.run(poller.tick())
+    assert len(channel.sent) == 2
+    result = channel.sent[1].embeds[0]
+    assert "(**+10 LP**)" in result.description
+    assert db.get_result("EUW1_42", PUUID)["lp_delta"] == 10
+    assert not db.pending_for(PUUID) and db.get_player(PUUID)["last_match_id"] == "EUW1_42"
+
+    # 5) tours suivants : rien de nouveau, pas de doublon (même via l'historique)
+    riot.ids = ["EUW1_42"]
+    for _ in range(4):
+        asyncio.run(poller.tick())
+    assert len(channel.sent) == 2
+
+
+def test_missed_by_spectator_uses_history(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    db.upsert_player(PUUID, "Moi", "EUW", "euw1")
+    db.track(1, PUUID, 0)
+    db.set_channel(1, 555)
+    db.save_rank(PUUID, {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 0, "wins": 5, "losses": 5})
+    db.set_last_match(PUUID, "EUW1_1")
+    riot, channel = FakeRiot(), FakeChannel()
+    riot.ids = ["EUW1_99"]
+    riot.match_obj = make_match("EUW1_99", placement=5)
+    riot.entry = {"tier": "GOLD", "rank": "I", "leaguePoints": 90, "wins": 5, "losses": 6}
+    poller = Poller(FakeClient(channel), db, riot, FakeData(), FakeEmojis(), history_every=1)
+    asyncio.run(poller.tick())
+    assert len(channel.sent) == 1
+    emb = channel.sent[0].embeds[0]
+    assert emb.color.value == embeds.RED and "(**-10 LP**)" in emb.description
+    assert "Or I (90 LP)" in emb.description
+
+
+def test_live_and_leaderboard_embeds(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    for i, (tier, rank, lp) in enumerate([("GOLD", "III", 97), ("DIAMOND", "IV", 0), (None, None, None)]):
+        db.upsert_player(f"p{i}", f"Joueur{i}", "EUW", "euw1")
+        db.track(1, f"p{i}", 0)
+        db.save_rank(f"p{i}", {"tier": tier, "rank": rank, "leaguePoints": lp, "wins": 3, "losses": 2}
+                     if tier else None)
+    rows = db.guild_players(1)
+    lb = asyncio.run(embeds.leaderboard_embed(rows, FakeEmojis()))
+    print("\n" + lb.description + "\n" + lb.footer.text)
+    assert lb.description.index("Joueur1") < lb.description.index("Joueur0") < lb.description.index("Joueur2")
+    assert "Rang moyen" in lb.footer.text
+    live = asyncio.run(embeds.live_embed(rows[:2], {"gameId": 1, "platformId": "EUW1", "gameStartTime": 1764670000000},
+                                         FakeEmojis(), "euw1"))
+    assert "2 joueurs" in live.title and "<t:1764670000:R>" in live.fields[0].value
+    done = embeds.mark_live_finished(live)
+    assert done.title == "🏁 2 joueurs dans la même ranked !"
+    assert "⚪ Non classé" in lb.description
+
+
+def test_spectator_403_falls_back_to_history(tmp_path):
+    from tracker.riot import RiotError
+
+    class Riot403(FakeRiot):
+        spectator_calls = 0
+
+        async def active_game(self, puuid, platform):
+            Riot403.spectator_calls += 1
+            raise RiotError(403, "/lol/spectator/tft/v5/...")
+
+    db = Database(str(tmp_path / "t.db"))
+    for i in range(3):
+        db.upsert_player(f"{PUUID}{i}" if i else PUUID, f"J{i}", "EUW", "euw1")
+        db.track(1, f"{PUUID}{i}" if i else PUUID, 0)
+    db.set_channel(1, 555)
+    db.save_rank(PUUID, {"tier": "PLATINUM", "rank": "IV", "leaguePoints": 4, "wins": 10, "losses": 10})
+    db.set_last_match(PUUID, "EUW1_1")
+    riot, channel = Riot403(), FakeChannel()
+    riot.entry["leaguePoints"], riot.entry["wins"] = 14, 11
+    poller = Poller(FakeClient(channel), db, riot, FakeData(), FakeEmojis(), history_every=3)
+
+    asyncio.run(poller.tick())                 # cycle 1 : 403 -> désactivé, mais historique vérifié
+    assert Riot403.spectator_calls == 1        # un seul appel refusé, pas un par joueur
+    assert not poller.spectator_enabled
+    riot.ids = ["EUW1_42"]
+    riot.match_obj = make_match()
+    asyncio.run(poller.tick())                 # cycle 2 : l'historique trouve la game
+    assert Riot403.spectator_calls == 1
+    results = [m for m in channel.sent if "place" in (m.embeds[0].title or "")]
+    assert len(results) == 1 and "(**+10 LP**)" in results[0].embeds[0].description
+
+
+def test_riot_spectator_falls_back_to_lol():
+    from tracker.riot import RiotClient, RiotError
+
+    class R(RiotClient):
+        def __init__(self):
+            super().__init__("k", None)
+            self.paths = []
+
+        async def _get(self, host, path, params=None, *, allow_404=True):
+            self.paths.append(path)
+            if "/spectator/tft/" in path:
+                raise RiotError(403, path)
+            return {"gameId": 7, "gameQueueConfigId": 1100, "platformId": "EUW1"}
+
+    r = R()
+    g1 = asyncio.run(r.active_game("p", "euw1"))
+    g2 = asyncio.run(r.active_game("p", "euw1"))
+    assert g1["gameQueueConfigId"] == 1100 and g2["gameId"] == 7
+    assert r.spectator_mode == "lol"
+    assert sum("/spectator/tft/" in p for p in r.paths) == 1   # on ne réessaie pas TFT à chaque appel
+    assert r.paths[-1] == "/lol/spectator/v5/active-games/by-summoner/p"

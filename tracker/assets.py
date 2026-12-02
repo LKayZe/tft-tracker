@@ -1,0 +1,236 @@
+"""Données TFT (noms, icônes) depuis CommunityDragon + emojis d'application Discord."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import json
+import logging
+import math
+import os
+import re
+import time
+
+import aiohttp
+import discord
+from PIL import Image, ImageDraw
+
+log = logging.getLogger(__name__)
+
+CDRAGON = "https://raw.communitydragon.org/latest"
+COMPANIONS_URL = f"{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/v1/companions.json"
+RANK_EMBLEM_URL = f"{CDRAGON}/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-{{tier}}.png"
+CACHE_HOURS = 12
+
+
+def game_asset_url(path: str | None) -> str | None:
+    """'ASSETS/Characters/X/HUD/X_Square.TFT_Set16.tex' -> URL .png CommunityDragon."""
+    if not path:
+        return None
+    p = re.sub(r"\.(tex|dds)$", ".png", path.lower())
+    return f"{CDRAGON}/game/{p}"
+
+
+def plugin_asset_url(path: str | None) -> str | None:
+    """'/lol-game-data/assets/ASSETS/...png' -> URL CommunityDragon."""
+    if not path:
+        return None
+    prefix = "/lol-game-data/assets/"
+    if path.startswith(prefix):
+        path = path[len(prefix):]
+    return f"{CDRAGON}/plugins/rcp-be-lol-game-data/global/default/{path.lower()}"
+
+
+def fallback_name(api_name: str) -> str:
+    """'TFT16_KobukoYuumi' -> 'Kobuko Yuumi', 'TFT_Item_InfinityEdge' -> 'Infinity Edge'."""
+    name = re.sub(r"^(TFT\d*_)?(Item_|Augment_)?", "", api_name)
+    name = name.replace("_", " ")
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).strip() or api_name
+
+
+class GameData:
+    def __init__(self, session: aiohttp.ClientSession, data_dir: str, lang: str):
+        self.session = session
+        self.data_dir = data_dir
+        self.lang = lang
+        self.units: dict[str, dict] = {}
+        self.items: dict[str, dict] = {}
+        self.traits: dict[str, dict] = {}
+        self.companions: dict[str, str] = {}
+        self.loaded_at = 0.0
+
+    async def _cached_json(self, url: str, filename: str):
+        path = os.path.join(self.data_dir, filename)
+        fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_HOURS * 3600
+        if not fresh:
+            try:
+                async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=180)) as r:
+                    r.raise_for_status()
+                    raw = await r.read()
+                os.makedirs(self.data_dir, exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(raw)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Téléchargement impossible (%s) : %s", url, exc)
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as f:
+            return json.loads(f.read())
+
+    async def refresh(self, force: bool = False) -> None:
+        if not force and time.time() - self.loaded_at < CACHE_HOURS * 3600:
+            return
+        data = await self._cached_json(f"{CDRAGON}/cdragon/tft/{self.lang}.json", f"cdragon_tft_{self.lang}.json")
+        if data:
+            for item in data.get("items", []):
+                if item.get("apiName"):
+                    self.items[item["apiName"]] = {"name": item.get("name") or fallback_name(item["apiName"]),
+                                                  "icon": game_asset_url(item.get("icon"))}
+            for s in data.get("setData", []):
+                for c in s.get("champions", []):
+                    if c.get("apiName"):
+                        self.units[c["apiName"]] = {
+                            "name": c.get("name") or fallback_name(c["apiName"]),
+                            "icon": game_asset_url(c.get("squareIcon") or c.get("tileIcon") or c.get("icon")),
+                        }
+                for t in s.get("traits", []):
+                    if t.get("apiName"):
+                        self.traits[t["apiName"]] = {"name": t.get("name") or fallback_name(t["apiName"]),
+                                                     "icon": game_asset_url(t.get("icon"))}
+        comps = await self._cached_json(COMPANIONS_URL, "companions.json")
+        if comps:
+            self.companions = {c["contentId"]: plugin_asset_url(c.get("loadoutsIcon"))
+                               for c in comps if c.get("contentId")}
+        self.loaded_at = time.time()
+        log.info("Données TFT : %d unités, %d objets, %d traits, %d tacticiens",
+                 len(self.units), len(self.items), len(self.traits), len(self.companions))
+
+    def unit(self, api: str) -> dict:
+        return self.units.get(api) or {"name": fallback_name(api), "icon": None}
+
+    def item(self, api: str) -> dict:
+        return self.items.get(api) or {"name": fallback_name(api), "icon": None}
+
+    def trait(self, api: str) -> dict:
+        return self.traits.get(api) or {"name": fallback_name(api), "icon": None}
+
+    def companion_icon(self, companion: dict | None) -> str | None:
+        if not companion:
+            return None
+        return self.companions.get(companion.get("content_ID", ""))
+
+
+# --- Emojis -------------------------------------------------------------------
+
+TRAIT_COLORS = {
+    "bronze": (176, 116, 72),
+    "silver": (170, 182, 190),
+    "gold": (230, 186, 70),
+    "prismatic": (196, 120, 255),
+    "unique": (240, 110, 40),
+}
+TRAIT_FALLBACK = {"bronze": "🟫", "silver": "⬜", "gold": "🟨", "prismatic": "🟪", "unique": "🟧"}
+
+
+def emoji_name(prefix: str, api_name: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9_]", "", api_name)
+    clean = re.sub(r"^TFT_?(Item_)?", "", clean) or clean
+    name = f"{prefix}_{clean}"
+    if len(name) > 32:
+        digest = hashlib.sha1(api_name.encode()).hexdigest()[:6]
+        name = f"{name[:25]}_{digest}"
+    return name
+
+
+def to_emoji_png(raw: bytes, size: int = 96) -> bytes:
+    img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    bbox = img.getchannel("A").getbbox()
+    if bbox:
+        img = img.crop(bbox)
+    side = max(img.size)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    canvas = canvas.resize((size, size), Image.LANCZOS)
+    out = io.BytesIO()
+    canvas.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def hexagon_png(color: tuple[int, int, int], size: int = 96) -> bytes:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c, r = size / 2, size * 0.46
+    pts = [(c + r * math.cos(math.radians(60 * i - 90)), c + r * math.sin(math.radians(60 * i - 90)))
+           for i in range(6)]
+    darker = tuple(int(v * 0.55) for v in color)
+    d.polygon(pts, fill=darker)
+    inner = [(c + (x - c) * 0.78, c + (y - c) * 0.78) for x, y in pts]
+    d.polygon(inner, fill=color)
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+class EmojiManager:
+    """Crée à la demande des emojis d'application (icônes d'unités, objets, rangs)."""
+
+    MAX_EMOJIS = 1950
+
+    def __init__(self, client: discord.Client, session: aiohttp.ClientSession):
+        self.client = client
+        self.session = session
+        self.cache: dict[str, str] = {}
+        self.failed: set[str] = set()
+        self.lock = asyncio.Lock()
+
+    async def load(self) -> None:
+        try:
+            for e in await self.client.fetch_application_emojis():
+                self.cache[e.name] = str(e)
+            log.info("%d emojis d'application chargés", len(self.cache))
+        except discord.HTTPException as exc:
+            log.warning("Impossible de lister les emojis d'application : %s", exc)
+        for style, color in TRAIT_COLORS.items():
+            await self._ensure(f"trait_{style}", lambda c=color: hexagon_png(c))
+
+    async def _download(self, url: str) -> bytes:
+        async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            r.raise_for_status()
+            return to_emoji_png(await r.read())
+
+    async def _ensure(self, name: str, producer) -> str | None:
+        if name in self.cache:
+            return self.cache[name]
+        if name in self.failed or len(self.cache) >= self.MAX_EMOJIS:
+            return None
+        async with self.lock:
+            if name in self.cache:
+                return self.cache[name]
+            try:
+                data = producer()
+                if asyncio.iscoroutine(data):
+                    data = await data
+                emoji = await self.client.create_application_emoji(name=name, image=data)
+                self.cache[name] = str(emoji)
+                return self.cache[name]
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Emoji %s non créé : %s", name, exc)
+                self.failed.add(name)
+                return None
+
+    async def from_url(self, prefix: str, api_name: str, url: str | None) -> str:
+        name = emoji_name(prefix, api_name)
+        if name in self.cache:
+            return self.cache[name]
+        if not url:
+            return ""
+        return await self._ensure(name, lambda: self._download(url)) or ""
+
+    async def rank(self, tier: str | None) -> str:
+        if not tier:
+            return ""
+        t = tier.lower()
+        return await self.from_url("rank", t, RANK_EMBLEM_URL.format(tier=t))
+
+    def trait_style(self, style: str) -> str:
+        return self.cache.get(f"trait_{style}") or TRAIT_FALLBACK[style]

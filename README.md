@@ -1,0 +1,74 @@
+# TFT LP Tracker
+
+Bot Discord qui suit les **ranked TFT** de tes potes :
+
+- 🎮 **Game en cours** : message dès qu'un joueur suivi lance une ranked (regroupé si plusieurs potes sont dans la même game).
+- 🏁 **Résultat de fin de game** : placement, durée, **changement de rang avec LP gagnés/perdus**, composition (icônes, étoiles, objets), augments, traits actifs, tacticien en vignette.
+- 🏆 **/leaderboard** : classement des joueurs suivis + rang moyen.
+
+## 1. Inviter le bot sur ton serveur
+
+Ouvre ce lien et choisis ton serveur :
+
+https://discord.com/oauth2/authorize?client_id=1577614972698103928&scope=bot+applications.commands&permissions=379904
+
+(Permissions : voir les salons, envoyer des messages, liens intégrés, joindre des fichiers, lire l'historique, emojis externes.
+Aucun « Privileged Gateway Intent » n'est nécessaire.)
+
+## 2. Configurer
+
+1. Copie `.env.example` en `.env`.
+2. Remplis `DISCORD_TOKEN` et `RIOT_API_KEY`.
+3. Conseillé pour les tests : mets l'ID de ton serveur dans `DEV_GUILD_ID` → les commandes slash apparaissent tout de suite.
+   (Discord → Paramètres → Avancés → Mode développeur, puis clic droit sur le serveur → *Copier l'identifiant du serveur*.)
+
+## 3. Lancer
+
+**Windows** : double-clic sur `start.bat` (Python 3.10+ requis — https://www.python.org/downloads/, coche « Add python.exe to PATH »).
+Le premier lancement installe les dépendances.
+
+**Mac / Linux** : `./start.sh`
+
+Tu dois voir `Connecté en tant que ...` dans la console.
+
+## 4. Utiliser
+
+| Commande | Effet |
+|---|---|
+| `/setchannel` | Le salon où le bot poste (à faire une fois, réservé aux admins) |
+| `/track Pseudo#TAG [région]` | Suivre un joueur (région par défaut : `DEFAULT_REGION`) |
+| `/untrack Pseudo#TAG` | Arrêter de suivre |
+| `/list` | Joueurs suivis (🔴 = en game) |
+| `/leaderboard` | Classement |
+| `/lastgame Pseudo#TAG` | Affiche la carte de sa dernière ranked — pratique pour tester sans jouer |
+| `/diagnostic Pseudo#TAG` | Montre ce que l'API Riot répond pour ce joueur (rang, game en cours, historique) |
+
+## Bon à savoir
+
+- **Clé Riot de dev = 24 h.** Quand elle expire, la console affiche « Clé Riot refusée ». Régénère-la sur developer.riotgames.com,
+  remplace-la dans `.env` et relance le bot. Avec la *Personal API Key* (une fois acceptée), plus besoin.
+- **Délai** : le bot vérifie toutes les 60 s (`POLL_SECONDS`). La carte de résultat arrive en général 1 à 5 min après la fin de la game,
+  le temps que Riot publie le match et mette à jour les LP.
+- **Calcul des LP** : l'API Riot ne donne pas les LP d'une game. Le bot note le rang au lancement de la game et le compare à celui
+  d'après (promotions et rétrogradations comprises). S'il a raté une game, il la rattrape via l'historique.
+- **Icônes** : le bot crée lui-même ses emojis (unités, objets, rangs) au fil des games. La toute première carte peut donc prendre
+  un peu plus de temps. Les noms et icônes viennent de CommunityDragon et se mettent à jour automatiquement à chaque nouveau set.
+- **Données** : tout est stocké dans `data/tracker.db` (SQLite). Pour déménager le bot sur un serveur, copie le dossier `data/`.
+
+- **Si Riot refuse l'endpoint « game en cours » (403)** : le bot le détecte, coupe le message « game en cours » et
+  récupère quand même chaque résultat de fin de game via l'historique des matchs (vérifié chaque minute). Il réessaie toutes les 30 min.
+
+## Héberger en continu (plus tard)
+
+Le dossier contient un `Dockerfile` et un `docker-compose.yml` :
+
+```bash
+docker compose up -d --build
+```
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
