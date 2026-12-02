@@ -8,7 +8,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
-from tracker import commands
+from tracker import commands, healthcheck
 from tracker.assets import EmojiManager, GameData
 from tracker.config import Config
 from tracker.db import Database
@@ -62,6 +62,8 @@ class TrackerBot(discord.Client):
                 await self.poller.tick()
             except Exception:  # noqa: BLE001 — la boucle ne doit jamais mourir
                 log.exception("Erreur dans la boucle de suivi")
+            if self.is_ready():
+                healthcheck.beat()
             try:
                 await self.keywatch.check()
             except Exception:  # noqa: BLE001
