@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installation du serveur pour TFT Tracker (Ubuntu 22.04 / 24.04, à lancer en root, une seule fois).
-#   curl -fsSL <url brute de ce fichier> | bash      ou      bash setup-server.sh
+# Installation du serveur pour TFT Tracker (Ubuntu 22.04 / 24.04), une seule fois :
+#   sudo bash setup-server.sh
+# Testé pour Oracle Cloud (Always Free) ; marche aussi sur un VPS Ubuntu classique.
 # Le script peut être relancé sans risque : il ne refait que ce qui manque.
 set -euo pipefail
 
@@ -8,7 +9,7 @@ APP_DIR=/opt/tft-tracker
 DEPLOY_USER=deploy
 KEY=/root/tft-deploy-key
 
-[ "$(id -u)" -eq 0 ] || { echo "Lance ce script en root (ou avec sudo)."; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "Lance ce script avec sudo : sudo bash $0"; exit 1; }
 
 echo "==> Mise à jour du système"
 export DEBIAN_FRONTEND=noninteractive
@@ -59,11 +60,20 @@ fi
 chown "$DEPLOY_USER:$DEPLOY_USER" "$APP_DIR/.env"
 chmod 600 "$APP_DIR/.env"
 
-echo "==> Pare-feu (SSH uniquement)"
-ufw allow OpenSSH >/dev/null
-ufw --force enable >/dev/null
+echo "==> Pare-feu"
+if [ -f /etc/iptables/rules.v4 ]; then
+  # Images Oracle Cloud : un pare-feu iptables est déjà en place (SSH seul autorisé en entrée).
+  # On n'active pas ufw par-dessus, qui entre en conflit avec ces règles.
+  echo "    pare-feu iptables d'Oracle déjà actif, rien à changer"
+else
+  ufw allow OpenSSH >/dev/null
+  ufw --force enable >/dev/null
+fi
 
+# IP publique : métadonnées DigitalOcean, sinon service externe (Oracle ne l'expose pas en local)
 IP=$(curl -fsS -m 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
+     || curl -fsS -m 5 https://api.ipify.org 2>/dev/null \
+     || curl -fsS -m 5 https://ifconfig.me 2>/dev/null \
      || hostname -I | awk '{print $1}')
 
 cat <<EOF
@@ -84,8 +94,8 @@ $(cat "$KEY")
 ---------------------------------------------------------------------
 
 Ensuite :
-  1. Remplis le .env du serveur :   nano $APP_DIR/.env
+  1. Remplis le .env du serveur :   sudo nano $APP_DIR/.env
   2. Une fois la clé copiée dans GitHub, supprime-la du serveur :
-       shred -u $KEY
+       sudo shred -u $KEY
   3. Sur GitHub : onglet Actions > CI/CD > Run workflow (ou fais un push sur main).
 EOF

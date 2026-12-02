@@ -58,32 +58,47 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 - **Si Riot refuse l'endpoint « game en cours » (403)** : le bot le détecte, coupe le message « game en cours » et
   récupère quand même chaque résultat de fin de game via l'historique des matchs (vérifié chaque minute). Il réessaie toutes les 30 min.
 
-## Héberger sur DigitalOcean avec déploiement automatique
+## Héberger sur Oracle Cloud (gratuit) avec déploiement automatique
 
 Chaque push sur `main` lance les tests, puis — s'ils passent — copie le code sur le serveur et relance le bot
 (workflow `.github/workflows/deploy.yml`). Le `.env` et `data/` restent sur le serveur et ne sont jamais écrasés.
 
 ### Une seule fois
 
-1. **Créer le serveur** : sur DigitalOcean, *Create → Droplets* : Ubuntu 24.04, région Frankfurt ou Amsterdam,
-   formule *Basic / Regular* **1 Go de RAM**, authentification par clé SSH ou mot de passe (pour toi).
-2. **L'installer** : connecte-toi en root (bouton *Console* du Droplet, ou `ssh root@IP`), colle le contenu de
-   `deploy/setup-server.sh` dans `nano setup.sh`, enregistre, puis lance `bash setup.sh`.
-   Le script installe Docker, crée l'utilisateur `deploy`, génère la clé de déploiement et affiche les 3 secrets à copier.
-3. **Ajouter les secrets GitHub** (*Settings → Secrets and variables → Actions*) :
+1. **Créer la machine** (cloud.oracle.com → *Compute → Instances → Create instance*) :
+   - *Image* : **Canonical Ubuntu 24.04**
+   - *Shape* : **VM.Standard.E2.1.Micro** (« Always Free-eligible »), ou Ampere **VM.Standard.A1.Flex** (1 OCPU, 6 Go) si disponible
+   - *Networking* : laisser « Assign a public IPv4 address » coché
+   - *Add SSH keys* : « Generate a key pair for me » → **Save private key** (garde ce fichier, c'est ta clé d'accès)
+   - *Create*, puis note l'**adresse IP publique** de l'instance.
+2. **Se connecter depuis Windows** (PowerShell, dans le dossier du bot) :
+   ```powershell
+   # une seule fois : sinon ssh refuse la clé (« UNPROTECTED PRIVATE KEY FILE »)
+   icacls C:\chemin\vers\ta-cle.key /inheritance:r /grant:r "$($env:USERNAME):R"
+   scp -i C:\chemin\vers\ta-cle.key deploy\setup-server.sh ubuntu@IP:
+   ssh -i C:\chemin\vers\ta-cle.key ubuntu@IP
+   ```
+3. **Installer** (sur le serveur) : `sudo bash setup-server.sh`. Le script installe Docker, crée l'utilisateur
+   `deploy`, génère la clé de déploiement et affiche les 3 secrets à copier.
+4. **Ajouter les secrets GitHub** (*Settings → Secrets and variables → Actions*) :
    `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_SSH_KEY`.
-4. **Remplir le `.env` du serveur** : `nano /opt/tft-tracker/.env`, puis supprimer la clé privée : `shred -u /root/tft-deploy-key`.
-5. **Premier déploiement** : onglet *Actions → CI/CD → Run workflow*.
-6. **Arrêter le bot sur ton PC** : deux bots avec le même token répondraient deux fois.
+5. **Remplir le `.env` du serveur** : `sudo nano /opt/tft-tracker/.env`, puis `sudo shred -u /root/tft-deploy-key`.
+6. **Premier déploiement** : onglet *Actions → CI/CD → Run workflow*.
+7. **Arrêter le bot sur ton PC** : deux bots avec le même token répondraient deux fois.
 
-Pour garder l'historique, copie aussi ta base : `scp data/tracker.db root@IP:/opt/tft-tracker/data/`
-(avant le premier démarrage, puis `chown deploy:deploy /opt/tft-tracker/data/tracker.db`).
+Pour garder l'historique, copie ta base avant le premier déploiement :
+`scp -i ta-cle.key data\tracker.db ubuntu@IP:` puis sur le serveur
+`sudo mv tracker.db /opt/tft-tracker/data/ && sudo chown deploy:deploy /opt/tft-tracker/data/tracker.db`.
+
+> ⚠️ Oracle peut arrêter les machines gratuites qu'il juge inactives (CPU très bas pendant 7 jours), ce qui est
+> le cas d'un bot Discord. Passer le compte en *Pay As You Go* évite ces arrêts ; les ressources Always Free
+> restent gratuites tant qu'on ne crée rien d'autre.
 
 ### Ensuite
 
 - Déployer = `git push` sur `main`. Une pull request lance seulement les tests.
-- Voir les logs : `ssh root@IP` puis `cd /opt/tft-tracker && docker compose logs -f`.
-- Changer la clé Riot : `nano /opt/tft-tracker/.env` puis `docker compose up -d` (pas besoin de redéployer).
+- Voir les logs : `ssh -i ta-cle.key ubuntu@IP` puis `cd /opt/tft-tracker && sudo docker compose logs -f`.
+- Changer la clé Riot : `sudo nano /opt/tft-tracker/.env` puis `cd /opt/tft-tracker && sudo docker compose up -d` (pas besoin de redéployer).
 
 ## Tests
 
