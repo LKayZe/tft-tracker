@@ -537,3 +537,15 @@ def test_explore_icons_resolve_with_cache():
     assert asyncio.run(ex.unit_icon("DA_Galio19", 19)) == url and len(calls) == n      # mis en cache
     assert asyncio.run(ex.emblem_icon("DA_Mosher19_Emblem", 19)).endswith("/iconitem/t_mosher19_emblem.png")
     assert asyncio.run(ex.unit_icon("DA_Inconnu19", 19)) is None
+
+
+def test_healthcheck_heartbeat(tmp_path, monkeypatch):
+    import time
+    from tracker import healthcheck
+
+    monkeypatch.setattr(healthcheck, "HEARTBEAT", tmp_path / "hb")
+    monkeypatch.setenv("POLL_SECONDS", "60")
+    assert not healthcheck.is_healthy()            # pas encore de battement
+    healthcheck.beat()
+    assert healthcheck.is_healthy()                # battement récent
+    assert not healthcheck.is_healthy(now=time.time() + 181)  # trop vieux (> 3 min)
