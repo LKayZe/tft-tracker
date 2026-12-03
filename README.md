@@ -5,6 +5,8 @@ Bot Discord qui suit les **ranked TFT** de tes potes :
 - 🎮 **Game en cours** : message dès qu'un joueur suivi lance une ranked (regroupé si plusieurs potes sont dans la même game).
 - 🏁 **Résultat de fin de game** : placement, durée, **changement de rang avec LP gagnés/perdus**, composition (icônes, étoiles, objets), augments, traits actifs, tacticien en vignette.
 - 🏆 **/leaderboard** : classement des joueurs suivis + rang moyen.
+- 📅 **Récap quotidien** : à minuit, bilan de la journée dans le salon du serveur — LP gagnés/perdus par joueur,
+  nombre de games, placement moyen et rang actuel. Rien n'est posté si personne n'a joué.
 
 ## 1. Inviter le bot sur ton serveur
 
@@ -64,6 +66,9 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 
   Le bot confirme dans Discord dès que la nouvelle clé fonctionne.
   Une clé qui marche encore après 25 h est considérée comme permanente (clé personnelle) : plus d'alertes.
+- **Récap de minuit** : heure de Paris par défaut (`RECAP_TZ` pour changer de fuseau). Si une game finie juste
+  avant minuit n'est pas encore publiée par Riot, le bot attend jusqu'à 15 min pour l'inclure. Seules les games
+  dont les LP sont connus comptent dans le total (les autres sont signalées « sans LP connus »).
 - **Délai** : le bot vérifie toutes les 60 s (`POLL_SECONDS`). La carte de résultat arrive en général 1 à 5 min après la fin de la game,
   le temps que Riot publie le match et mette à jour les LP.
 - **Calcul des LP** : l'API Riot ne donne pas les LP d'une game. Le bot note le rang au lancement de la game et le compare à celui

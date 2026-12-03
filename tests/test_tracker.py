@@ -669,3 +669,111 @@ def test_setkey_command_refuses_others():
     calls.clear()
     asyncio.run(cmd.callback(inter(111, 222), key))           # toi, sur le serveur des alertes
     assert calls == [("defer", True), ("set_key", key), ("followup", "✅ ok", True)]
+
+
+# ---------------------------------------------------------------- récap quotidien
+def _paris(y, m, d, h=0, mi=0):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    return dt.datetime(y, m, d, h, mi, tzinfo=ZoneInfo("Europe/Paris")).timestamp()
+
+
+def _recap_setup(tmp_path):
+    from tracker.recap import DailyRecap
+    db = Database(str(tmp_path / "t.db"))
+    channel = FakeChannel()
+    db.set_channel(1, channel.id)                 # serveur 1 : salon configuré
+    db.set_channel(2, 777)                        # serveur 2 : personne n'y joue
+    for puuid, name in (("p-a", "Alice"), ("p-b", "Bob"), ("p-c", "Chloe")):
+        db.upsert_player(puuid, name, "EUW", "euw1")
+        db.track(1, puuid, 0)
+    db.track(2, "p-c", 0)
+    db.save_rank("p-a", {"tier": "GOLD", "rank": "II", "leaguePoints": 40, "wins": 1, "losses": 1})
+    recap = DailyRecap(FakeClient(channel), db, FakeEmojis(), "Europe/Paris")
+    return db, channel, recap
+
+
+def test_recap_day_bounds_handle_dst():
+    import datetime as dt
+    from tracker.recap import day_bounds, load_tz
+    tz = load_tz("Europe/Paris")
+    s, e = day_bounds(dt.date(2026, 3, 29), tz)   # passage à l'heure d'été : 23 h
+    assert e - s == 23 * 3600
+    s, e = day_bounds(dt.date(2026, 10, 25), tz)  # passage à l'heure d'hiver : 25 h
+    assert e - s == 25 * 3600
+    assert load_tz("Pas/Un_Fuseau").key == "Europe/Paris"
+
+
+def test_recap_summarize_totals_and_order():
+    from tracker.recap import summarize
+    rows = [
+        {"puuid": "a", "placement": 1, "lp_delta": 45, "game_name": "A"},
+        {"puuid": "b", "placement": 8, "lp_delta": -30, "game_name": "B"},
+        {"puuid": "a", "placement": 6, "lp_delta": -10, "game_name": "A"},
+        {"puuid": "b", "placement": 4, "lp_delta": None, "game_name": "B"},
+    ]
+    s = summarize(rows)
+    assert [x["player"]["game_name"] for x in s] == ["A", "B"]
+    assert (s[0]["lp"], s[0]["games"], s[0]["avg"]) == (35, 2, 3.5)
+    assert (s[1]["lp"], s[1]["games"], s[1]["unknown"]) == (-30, 2, 1)
+
+
+def test_recap_posted_once_after_midnight_only_where_people_played(tmp_path):
+    db, channel, recap = _recap_setup(tmp_path)
+    asyncio.run(recap.check(now=_paris(2026, 12, 3, 18, 0)))       # 1er démarrage : rien
+    assert channel.sent == [] and db.get_meta("recap_last_day") == "2026-12-02"
+
+    db.add_result("M1", "p-a", 2, 38, _paris(2026, 12, 3, 20, 10))
+    db.add_result("M2", "p-a", 7, -15, _paris(2026, 12, 3, 21, 0))
+    db.add_result("M3", "p-b", 8, -42, _paris(2026, 12, 3, 23, 50))
+    db.add_result("M0", "p-b", 1, 50, _paris(2026, 12, 2, 23, 59))  # la veille : ignorée
+    db.add_result("M4", "p-a", 1, 60, _paris(2026, 12, 4, 0, 5))    # le lendemain : ignorée
+
+    asyncio.run(recap.check(now=_paris(2026, 12, 3, 23, 59)))      # avant minuit : rien
+    assert channel.sent == []
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 0, 0) + 30))   # minuit passé : récap
+    assert len(channel.sent) == 1                                  # serveur 2 : personne n'a joué
+    e = channel.sent[0].embeds[0]
+    assert e.title == "📅 Récap du jeudi 3 décembre"
+    alice, bob = e.description.split("\n🔴")
+    assert "**Alice#EUW** : **+23 LP** (2 games · moy. 4,5)" in alice and "maintenant <:rank_gold:1> Or II (40 LP)" in alice
+    assert "**Bob#EUW** : **-42 LP** (1 game · moy. 8,0)" in bob
+    assert e.footer.text == "3 ranked jouée(s) · 2 joueur(s)"
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 0, 5)))        # pas de doublon
+    assert len(channel.sent) == 1
+
+
+def test_recap_skipped_when_nobody_played(tmp_path):
+    db, channel, recap = _recap_setup(tmp_path)
+    db.set_meta("recap_last_day", "2026-12-02")
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 0, 1)))
+    assert channel.sent == [] and db.get_meta("recap_last_day") == "2026-12-03"
+
+
+def test_recap_waits_for_pending_results_up_to_15_min(tmp_path):
+    db, channel, recap = _recap_setup(tmp_path)
+    db.set_meta("recap_last_day", "2026-12-02")
+    db.add_result("M1", "p-a", 3, 12, _paris(2026, 12, 3, 22, 0))
+    db.add_pending("M2", "p-b")                                    # game de 23 h 58 pas encore publiée
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 0, 1)))
+    assert channel.sent == []
+    db.add_result("M2", "p-b", 5, -8, _paris(2026, 12, 3, 23, 58))
+    db.drop_pending("M2", "p-b")
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 0, 3)))
+    assert len(channel.sent) == 1 and "Bob#EUW** : **-8 LP" in channel.sent[0].embeds[0].description
+
+    db.add_result("M5", "p-a", 1, 40, _paris(2026, 12, 4, 23, 0))  # le lendemain, Riot traîne > 15 min
+    db.add_pending("M6", "p-b")
+    asyncio.run(recap.check(now=_paris(2026, 12, 5, 0, 10)))
+    assert len(channel.sent) == 1
+    asyncio.run(recap.check(now=_paris(2026, 12, 5, 0, 16)))
+    assert len(channel.sent) == 2
+
+
+def test_recap_after_downtime_only_last_day(tmp_path):
+    db, channel, recap = _recap_setup(tmp_path)
+    db.set_meta("recap_last_day", "2026-11-28")                   # bot éteint plusieurs jours
+    db.add_result("M1", "p-a", 3, 12, _paris(2026, 11, 30, 22, 0))
+    db.add_result("M2", "p-a", 2, 20, _paris(2026, 12, 3, 22, 0))
+    asyncio.run(recap.check(now=_paris(2026, 12, 4, 9, 0)))
+    assert len(channel.sent) == 1 and "3 décembre" in channel.sent[0].embeds[0].title
