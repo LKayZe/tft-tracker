@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from urllib.parse import quote
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REGION_CHOICES = [app_commands.Choice(name=r, value=r) for r in REGIONS]
+KEY_PATTERN = r"RGAPI-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
 def parse_riot_id(riot_id: str) -> tuple[str, str] | None:
@@ -271,3 +273,29 @@ def register(bot: "TrackerBot") -> None:
         if not done and not skipped:
             text = "Aucune carte de résultat trouvée dans les 200 derniers messages de ce salon."
         await inter.followup.send(text, ephemeral=True)
+
+    # --- /setkey : uniquement sur le serveur des alertes, uniquement pour le propriétaire du bot ---------------
+    owner_guild, owner_id = bot.config.key_alert_guild_id, bot.config.key_alert_user_id
+    if owner_guild and owner_id:
+        @app_commands.command(name="setkey", description="Remplacer la clé API Riot (réservé au propriétaire du bot)")
+        @app_commands.guild_only()
+        @app_commands.default_permissions(manage_guild=True)
+        @app_commands.describe(cle="Nouvelle clé, ex : RGAPI-xxxxxxxx-xxxx-…")
+        async def setkey(inter: discord.Interaction, cle: str):
+            # Discord n'affiche la commande que sur ce serveur et aux gestionnaires, mais ces réglages
+            # peuvent être modifiés par un admin : on revérifie ici serveur ET personne.
+            if inter.guild_id != owner_guild or inter.user.id != owner_id:
+                log.warning("/setkey refusé pour %s sur le serveur %s", inter.user.id, inter.guild_id)
+                await inter.response.send_message("⛔ Commande réservée au propriétaire du bot.", ephemeral=True)
+                return
+            cle = cle.strip()
+            if not re.fullmatch(KEY_PATTERN, cle):
+                await inter.response.send_message(
+                    "❌ Ça ne ressemble pas à une clé Riot (format `RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).",
+                    ephemeral=True)
+                return
+            await inter.response.defer(ephemeral=True, thinking=True)
+            _, message = await bot.keywatch.set_key(cle)
+            await inter.followup.send(message, ephemeral=True)
+
+        tree.add_command(setkey, guild=discord.Object(id=owner_guild))
