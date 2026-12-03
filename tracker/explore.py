@@ -58,6 +58,12 @@ def pick_portrait(files: list[str]) -> str | None:
     return None
 
 
+# Set 19 : certaines synergies ont un nom interne différent du nom affiché, et leurs fichiers
+# (logo, emblème) portent le nom affiché. Vérifié : 'Mosher' est la synergie Slayer
+# (dossier traits/mosher/, mais t_traiticon_19_slayer.png et t_slayer19_emblem.png).
+TRAIT_FILE_ALIASES = {"mosher": "slayer"}
+
+
 def emblem_file(api_name: str, files: list[str]) -> str | None:
     """'DA_Mosher19_Emblem' -> 't_mosher19_emblem.png' (ou 't_mosher_emblem.png', 't_19_mosher_emblem.png'…)."""
     m = re.match(r"^(?:DA_|TFT\d*_)?(?:Item_)?(.+?)_?Emblem(?:Item)?$", api_name)
@@ -65,6 +71,10 @@ def emblem_file(api_name: str, files: list[str]) -> str | None:
         return None
     trait = m.group(1).lower()
     trait_no_set = re.sub(r"\d+$", "", trait)
+    alias = TRAIT_FILE_ALIASES.get(_norm(trait_no_set))
+    if alias:                                           # 'mosher19' -> 'slayer19'
+        trait = alias + trait[len(trait_no_set):]
+        trait_no_set = alias
     for candidate in (f"t_{trait}_emblem.png", f"t_{trait_no_set}_emblem.png"):
         if candidate in files:
             return candidate
@@ -80,7 +90,8 @@ def trait_key(api_name: str) -> str:
     name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
     name = re.sub(r"^\d+_", "", name)
     name = re.sub(r"_?(Unique|RisingStar)Trait\d*$", "", name)
-    return _norm(name)
+    key = _norm(name)
+    return TRAIT_FILE_ALIASES.get(key, key)
 
 
 def _icon_stem(filename: str) -> str:

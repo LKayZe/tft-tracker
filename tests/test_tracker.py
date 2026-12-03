@@ -328,7 +328,7 @@ def test_riot_spectator_falls_back_to_lol():
 
 def test_fallback_names_unreal_engine_sets():
     cases = {
-        "DA_Galio19": "Galio", "DA_TwistedFate19_UniqueTrait": "Twisted Fate", "DA_Mosher19_Emblem": "Emblème Mosher",
+        "DA_Galio19": "Galio", "DA_TwistedFate19_UniqueTrait": "Twisted Fate", "DA_Mosher19_Emblem": "Emblème Slayer",
         "DA_RnB19": "R&B", "DA_KSante19": "K'Santé", "DA_18_Elderwood": "Elderwood",
         "TFT16_KobukoYuumi": "Kobuko Yuumi", "TFT_Item_InfinityEdge": "Infinity Edge",
         "DA_Kaisa19": "Kai'Sa", "DA_19_Ahri": "Ahri", "DA_Seraphine19_RisingStarTrait": "Seraphine",
@@ -358,7 +358,7 @@ def test_items_fall_back_one_by_one_and_damage_hidden():
     me["total_damage_to_players"] = 0
     emb = asyncio.run(embeds.result_embed(m, PUUID, "euw1", FakeData(), PartialEmojis(),
                                           before=None, after=None, delta=None))
-    assert "<:i_BlueBuff:1> (Emblème Mosher)" in emb.description
+    assert "<:i_BlueBuff:1> (Emblème Slayer)" in emb.description
     assert "dégâts" not in emb.description
 
 
@@ -499,8 +499,8 @@ def test_explore_portrait_and_emblem_files():
                           "t_19_galio_teamplanner_splash.png"]) == "t_19_galio_teamplanner_portrait.png"
     assert pick_portrait(["t_19_akalikda_unlock.png", "t_set19_akali_teamplanner_256x256.png"]) \
         == "t_set19_akali_teamplanner_256x256.png"
-    files = ["t_bodyguard_emblem.png", "t_mosher19_emblem.png"]
-    assert emblem_file("DA_Mosher19_Emblem", files) == "t_mosher19_emblem.png"
+    files = ["t_bodyguard_emblem.png", "t_frontman19_emblem.png"]
+    assert emblem_file("DA_Frontman19_Emblem", files) == "t_frontman19_emblem.png"
     assert emblem_file("DA_Bodyguard19_Emblem", files) == "t_bodyguard_emblem.png"
     assert emblem_file("DA_BlueBuff", files) is None
 
@@ -511,7 +511,7 @@ def test_explore_icons_resolve_with_cache():
     listings = {
         root.format("pbe") + "champions/": ["galio", "ahri"],
         root.format("pbe") + "champions/galio/ui/": ["t_19_galio_pc.png", "t_19_galio_teamplanner_portrait.png"],
-        root.format("pbe") + "traits/_traiticons/iconitem/": ["t_mosher19_emblem.png"],
+        root.format("pbe") + "traits/_traiticons/iconitem/": ["t_frontman19_emblem.png"],
     }
     calls = []
 
@@ -541,7 +541,7 @@ def test_explore_icons_resolve_with_cache():
                    "champions/galio/ui/t_19_galio_teamplanner_portrait.png")
     n = len(calls)
     assert asyncio.run(ex.unit_icon("DA_Galio19", 19)) == url and len(calls) == n      # mis en cache
-    assert asyncio.run(ex.emblem_icon("DA_Mosher19_Emblem", 19)).endswith("/iconitem/t_mosher19_emblem.png")
+    assert asyncio.run(ex.emblem_icon("DA_Frontman19_Emblem", 19)).endswith("/iconitem/t_frontman19_emblem.png")
     assert asyncio.run(ex.unit_icon("DA_Inconnu19", 19)) is None
 
 
@@ -812,13 +812,13 @@ def test_gamedata_item_falls_back_to_alias_with_icon():
 
 def test_explore_emblem_and_trait_files():
     from tracker.explore import emblem_file, trait_file, trait_key
-    files = ["t_mosher_emblem.png", "t_19_vanguard_emblem.png", "t_mosher19.png", "trait_icon_19_vanguard.png",
+    files = ["t_frontman_emblem.png", "t_19_vanguard_emblem.png", "t_frontman19.png", "trait_icon_19_vanguard.png",
              "t_twistedfate_trait.png", "iconitem"]
-    assert emblem_file("DA_Mosher19_Emblem", files) == "t_mosher_emblem.png"
+    assert emblem_file("DA_Frontman19_Emblem", files) == "t_frontman_emblem.png"
     assert emblem_file("DA_Vanguard19_Emblem", files) == "t_19_vanguard_emblem.png"
-    assert emblem_file("TFT19_Item_MosherEmblemItem", files) == "t_mosher_emblem.png"
+    assert emblem_file("TFT19_Item_FrontmanEmblemItem", files) == "t_frontman_emblem.png"
     assert trait_key("DA_TwistedFate19_UniqueTrait") == "twistedfate"
-    assert trait_file("DA_Mosher19", files) == "t_mosher19.png"
+    assert trait_file("DA_Frontman19", files) == "t_frontman19.png"
     assert trait_file("DA_Vanguard19", files) == "trait_icon_19_vanguard.png"
     assert trait_file("DA_TwistedFate19_UniqueTrait", files) == "t_twistedfate_trait.png"
     assert trait_file("DA_Absent19", files) is None
@@ -845,13 +845,13 @@ def test_trait_line_uses_logo_when_known():
 
     class Data(FakeData):
         def trait(self, api):
-            return {"name": fallback_name(api), "icon": "https://x/t.png" if api == "DA_Mosher19" else None}
+            return {"name": fallback_name(api), "icon": "https://x/t.png" if api == "DA_Frontman19" else None}
 
-    traits = [{"name": "DA_Mosher19", "style": 3, "num_units": 4, "tier_total": 3},
+    traits = [{"name": "DA_Frontman19", "style": 3, "num_units": 4, "tier_total": 3},
               {"name": "DA_Absent19", "style": 1, "num_units": 2, "tier_total": 3},
               {"name": "DA_Off19", "style": 0, "num_units": 1, "tier_total": 3}]
     line = asyncio.run(embeds.trait_line(traits, Data(), FakeEmojis()))
-    assert line == "<:tg_DA_Mosher19:1> Mosher (4), <:trait_bronze:1> Absent (2)"
+    assert line == "<:tg_DA_Frontman19:1> Frontman (4), <:trait_bronze:1> Absent (2)"
 
 
 def test_explore_real_set19_layout():
@@ -899,3 +899,15 @@ def test_explore_icons_resolve_urls(monkeypatch):
     assert asyncio.run(ex.item_icon("TFT_Item_Artifact_Mittens")) == \
         base + explore.ITEM_ROOT + "artifact_mittens/t_artifact_mittens.png"
     assert asyncio.run(ex.trait_icon("DA_DemonVision19", 19)) is None
+
+
+def test_set19_mosher_is_slayer():
+    """Ingame, la synergie interne « Mosher » s'appelle Slayer (logo, emblème et nom)."""
+    from tracker.assets import fallback_name
+    from tracker.explore import emblem_file, trait_file
+    assert fallback_name("DA_Mosher19") == "Slayer"
+    assert fallback_name("DA_Mosher19_Emblem") == "Emblème Slayer"
+    iconmask = ["t_traiticon_19_slayer.png", "t_traiticon_19_superstar.png"]
+    assert trait_file("DA_Mosher19", iconmask) == "t_traiticon_19_slayer.png"
+    iconitem = ["t_slayer19_emblem.png", "t_pentakill_emblem.png", "t_superstar_emblem.png"]
+    assert emblem_file("DA_Mosher19_Emblem", iconitem) == "t_slayer19_emblem.png"
