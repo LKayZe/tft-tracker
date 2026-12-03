@@ -83,21 +83,66 @@ def trait_key(api_name: str) -> str:
     return _norm(name)
 
 
+def _icon_stem(filename: str) -> str:
+    """'t_traiticon_19_pentakill.png' -> 'pentakill', 't_arcanist19.png' -> 'arcanist'."""
+    stem = filename.lower()
+    stem = stem[:-4] if stem.endswith(".png") else stem
+    for _ in range(4):
+        new = re.sub(r"^(t_|trait_?icon_|icon_|\d+_)", "", stem)
+        if new == stem:
+            break
+        stem = new
+    return _norm(stem)
+
+
 def trait_file(api_name: str, files: list[str]) -> str | None:
-    """Icône de synergie dans un listing (hors emblèmes) : 't_mosher19.png', 'trait_icon_19_mosher.png'…"""
+    """Icône de synergie dans un listing (hors emblèmes).
+
+    Set 19 : '_traiticons/iconmask/t_traiticon_19_pentakill.png', ou 't_arcanist19.png' à la racine.
+    """
     key = trait_key(api_name)
     if len(key) < 3:
         return None
-    best = None
+    close = None
     for f in files:
         if not f.endswith(".png") or "emblem" in f.lower():
             continue
-        stem = _norm(re.sub(r"^(t_|trait_?icon_|icon_)", "", f.lower()[:-4]))
+        stem = _icon_stem(f)
         if stem == key:
             return f
-        if best is None and stem.startswith(key) and len(stem) - len(key) <= 6:
-            best = f                                    # ex. 't_mosher_trait.png'
-    return best
+        # 'virtuoso' pour 'Virtuosos', 'mosher_trait' pour 'Mosher' : petites différences tolérées
+        if close is None and len(stem) >= 4 and (stem.startswith(key) or key.startswith(stem)) \
+                and abs(len(stem) - len(key)) <= 6:
+            close = f
+    return close
+
+
+ITEM_ROOT = "tft/plugins/gamefeatures/item_shared/content/item/"
+
+
+def item_lookup_key(api_name: str) -> str:
+    """Même rapprochement que assets.item_key (dupliqué pour éviter un import circulaire)."""
+    name = api_name
+    for _ in range(5):
+        stripped = re.sub(r"^(TFT\d*|DA|Item|Artifact|Ornn|Component|Consumable|\d+)_", "", name, flags=re.IGNORECASE)
+        if stripped == name:
+            break
+        name = stripped
+    key = _norm(re.sub(r"\d+", "", name))
+    return re.sub(r"(?<=.)item$", "", key)
+
+
+def item_folder(api_name: str, folders: list[str]) -> str | None:
+    """'TFT_Item_Artifact_Mittens' -> 'artifact_mittens', 'TFT_Item_InfinityEdge' -> 'infinityedge'."""
+    key = item_lookup_key(api_name)
+    if len(key) < 3:
+        return None
+    for f in folders:
+        if "." in f:
+            continue
+        if _norm(re.sub(r"^(artifact|component|consumable)_", "", f.lower())) == key:
+            return f
+    return None
 
 
 class ExploreIcons:
@@ -167,10 +212,25 @@ class ExploreIcons:
             f = trait_file(api_name, entries)
             if f:
                 return f"{EXPLORE}/tft/{channel}/{root}{f}"
-            for sub in [e for e in entries if "." not in e and e.lower() != "iconitem"][:6]:
+            subs = [e for e in entries if "." not in e and e.lower() != "iconitem"]
+            subs.sort(key=lambda e: e.lower() != "iconmask")         # set 19 : logos dans iconmask/
+            for sub in subs[:6]:
                 f = trait_file(api_name, await self._list(channel, f"{root}{sub}/"))
                 if f:
                     return f"{EXPLORE}/tft/{channel}/{root}{sub}/{f}"
             return None
 
         return await self._resolve(f"trait:{set_number}:{api_name}", finder)
+
+    async def item_icon(self, api_name: str) -> str | None:
+        """Icône d'objet (objets d'Ornn, composants…) : item_shared/content/item/<objet>/t_<objet>.png."""
+
+        async def finder(channel: str) -> str | None:
+            folder = item_folder(api_name, await self._list(channel, ITEM_ROOT))
+            if not folder:
+                return None
+            pngs = [f for f in await self._list(channel, f"{ITEM_ROOT}{folder}/") if f.endswith(".png")]
+            best = f"t_{folder}.png" if f"t_{folder}.png" in pngs else (pngs[0] if pngs else None)
+            return f"{EXPLORE}/tft/{channel}/{ITEM_ROOT}{folder}/{best}" if best else None
+
+        return await self._resolve(f"item:{api_name}", finder)

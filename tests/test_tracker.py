@@ -852,3 +852,50 @@ def test_trait_line_uses_logo_when_known():
               {"name": "DA_Off19", "style": 0, "num_units": 1, "tier_total": 3}]
     line = asyncio.run(embeds.trait_line(traits, Data(), FakeEmojis()))
     assert line == "<:tg_DA_Mosher19:1> Mosher (4), <:trait_bronze:1> Absent (2)"
+
+
+def test_explore_real_set19_layout():
+    """Noms relevés sur explore.communitydragon.org (PBE, set 19, décembre 2026)."""
+    from tracker.explore import item_folder, trait_file
+    iconmask = ["t_traiticon_19_pentakill.png", "t_traiticon_19_trickshot.png", "t_traiticon_19_swiftstriker.png",
+                "t_traiticon_19_juggernaut.png", "t_traiticon_19_virtuoso.png", "t_traiticon_19_rnb.png",
+                "t_traiticon_19_kda.png", "t_traiticon_19_truedamage.png"]
+    root = ["iconitem", "iconmask", "t_arcanist19.png"]
+    assert trait_file("DA_Pentakill19", iconmask) == "t_traiticon_19_pentakill.png"
+    assert trait_file("TFT19_Trickshot", iconmask) == "t_traiticon_19_trickshot.png"
+    assert trait_file("DA_Virtuosos19", iconmask) == "t_traiticon_19_virtuoso.png"
+    assert trait_file("DA_RnB19", iconmask) == "t_traiticon_19_rnb.png"
+    assert trait_file("DA_Arcanist19", root) == "t_arcanist19.png"
+    assert trait_file("DA_Arcanist19", iconmask) is None
+    assert trait_file("DA_DemonVision19", iconmask + root) is None          # pas de logo publié : hexagone
+    items = ["artifact_mittens", "artifact_lichbane", "artifact_talismanofascension", "component_spatula",
+             "component_fryingpan", "infinityedge", "ionicspark", "spearofshojin"]
+    assert item_folder("TFT_Item_Artifact_Mittens", items) == "artifact_mittens"
+    assert item_folder("TFT_Item_Artifact_TalismanOfAscension", items) == "artifact_talismanofascension"
+    assert item_folder("TFT_Item_Spatula", items) == "component_spatula"
+    assert item_folder("TFT_Item_FryingPan", items) == "component_fryingpan"
+    assert item_folder("TFT_Item_SpearOfShojin", items) == "spearofshojin"
+    assert item_folder("TFT_Item_ZekesHerald", items) is None
+
+
+def test_explore_icons_resolve_urls(monkeypatch):
+    from tracker import explore
+    listings = {
+        "tft/plugins/gamefeatures/set_19/content/traits/_traiticons/": ["iconitem", "iconmask", "t_arcanist19.png"],
+        "tft/plugins/gamefeatures/set_19/content/traits/_traiticons/iconmask/": ["t_traiticon_19_pentakill.png"],
+        explore.ITEM_ROOT: ["artifact_mittens", "infinityedge"],
+        explore.ITEM_ROOT + "artifact_mittens/": ["t_artifact_mittens.png"],
+    }
+
+    async def fake_list(self, channel, path):
+        return listings.get(path, []) if channel == "pbe" else []      # set 19 : seulement sur le PBE
+
+    monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    ex = explore.ExploreIcons(None)
+    base = "https://explore.communitydragon.org/tft/pbe/"
+    assert asyncio.run(ex.trait_icon("DA_Pentakill19", 19)) == \
+        base + "tft/plugins/gamefeatures/set_19/content/traits/_traiticons/iconmask/t_traiticon_19_pentakill.png"
+    assert asyncio.run(ex.trait_icon("DA_Arcanist19", 19)).endswith("_traiticons/t_arcanist19.png")
+    assert asyncio.run(ex.item_icon("TFT_Item_Artifact_Mittens")) == \
+        base + explore.ITEM_ROOT + "artifact_mittens/t_artifact_mittens.png"
+    assert asyncio.run(ex.trait_icon("DA_DemonVision19", 19)) is None

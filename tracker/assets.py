@@ -124,10 +124,14 @@ class GameData:
                     self.units[api] = {**entry, "icon": url}
         for api in items:
             entry = self.item(api)
-            if not entry["icon"] and api.endswith("_Emblem"):
+            if entry["icon"]:
+                continue
+            if re.search(r"Emblem(Item)?$", api):
                 url = await self.explore.emblem_icon(api, set_number)
-                if url:
-                    self.items[api] = {**entry, "icon": url}
+            else:
+                url = await self.explore.item_icon(api)              # objets d'Ornn, composants…
+            if url:
+                self.items[api] = {**entry, "icon": url}
         for api in traits:
             entry = self.trait(api)
             if not entry["icon"]:
