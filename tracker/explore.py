@@ -62,8 +62,10 @@ def pick_portrait(files: list[str]) -> str | None:
 # (logo, parfois l'emblème) portent le nom affiché. 'Mosher' est la synergie Slayer (dossier traits/mosher/,
 # mais t_traiticon_19_slayer.png et t_slayer19_emblem.png) ; 'DemonVision' est Rock (logo
 # t_traiticon_19_rock.png, augment « rock » dans traits/demonvision/, mais emblème t_demonvision19_emblem.png) ;
-# 'Glitterbomb' est Hyperpop (logo t_traiticon_19_hyperpop.png et emblème t_hyperpop19_emblem.png).
-TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock", "glitterbomb": "hyperpop"}
+# 'Glitterbomb' est Hyperpop (logo t_traiticon_19_hyperpop.png et emblème t_hyperpop19_emblem.png) ;
+# 'Oceansong' est Beach Pop (emblème encore nommé t_oceansong19_emblem.png, logo pas encore publié).
+# 'Virtuosos' s'affiche Classical mais son logo s'appelle t_traiticon_19_virtuoso.png : pas d'alias de fichier.
+TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock", "glitterbomb": "hyperpop", "oceansong": "beachpop"}
 
 
 def emblem_file(api_name: str, files: list[str]) -> str | None:

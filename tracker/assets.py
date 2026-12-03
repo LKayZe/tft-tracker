@@ -49,7 +49,8 @@ SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSa
                  "KaiSa": "Kai'Sa", "Kaisa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
                  "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench",
                  # Set 19 : nom interne de la synergie -> nom affiché en jeu (le logo et l'emblème portent ce nom)
-                 "Mosher": "Slayer", "DemonVision": "Rock", "Glitterbomb": "Hyperpop"}
+                 "Mosher": "Slayer", "DemonVision": "Rock", "Glitterbomb": "Hyperpop",
+                 "Virtuosos": "Classical", "Oceansong": "Beach Pop"}
 
 
 def fallback_name(api_name: str) -> str:

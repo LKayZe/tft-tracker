@@ -932,3 +932,14 @@ def test_set19_glitterbomb_is_hyperpop():
     assert trait_file("DA_Glitterbomb19", ["t_traiticon_19_hyperpop.png", "t_traiticon_19_hypeman.png"]) \
         == "t_traiticon_19_hyperpop.png"
     assert emblem_file("DA_Glitterbomb19_Emblem", ["t_hyperpop19_emblem.png"]) == "t_hyperpop19_emblem.png"
+
+
+def test_set19_virtuosos_classical_and_oceansong_beach_pop():
+    from tracker.assets import fallback_name
+    from tracker.explore import emblem_file, trait_file
+    assert fallback_name("DA_Virtuosos19") == "Classical"
+    assert trait_file("DA_Virtuosos19", ["t_traiticon_19_virtuoso.png"]) == "t_traiticon_19_virtuoso.png"
+    assert fallback_name("DA_Oceansong19") == "Beach Pop"
+    assert fallback_name("DA_Oceansong19_Emblem") == "Emblème Beach Pop"
+    assert emblem_file("DA_Oceansong19_Emblem", ["t_oceansong19_emblem.png"]) == "t_oceansong19_emblem.png"
+    assert trait_file("DA_Oceansong19", ["t_traiticon_19_rock.png", "t_traiticon_19_indie.png"]) is None
