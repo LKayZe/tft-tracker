@@ -52,8 +52,13 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 ## Bon à savoir
 
 - **Clé Riot de dev = 24 h.** Environ 3 h avant l'expiration, le bot poste une alerte (avec mention) sur le serveur
-  configuré par `KEY_ALERT_GUILD_ID`, puis une autre si la clé expire. Régénère-la sur developer.riotgames.com,
-  colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage, et confirme dans Discord.
+  configuré par `KEY_ALERT_GUILD_ID`, puis une autre si la clé expire. Régénère-la sur developer.riotgames.com, puis :
+  - **en local** : colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage ;
+  - **sur Coolify** : remplace `RIOT_API_KEY` dans *Environment Variables* puis clique **Restart**
+    (pas de fichier `.env` dans le conteneur, donc pas de rechargement à chaud). Fais le Restart juste après
+    avoir généré la clé : c'est lui qui remet le compteur des 24 h à zéro.
+
+  Le bot confirme dans Discord dès que la nouvelle clé fonctionne.
   Une clé qui marche encore après 25 h est considérée comme permanente (clé personnelle) : plus d'alertes.
 - **Délai** : le bot vérifie toutes les 60 s (`POLL_SECONDS`). La carte de résultat arrive en général 1 à 5 min après la fin de la game,
   le temps que Riot publie le match et mette à jour les LP.
@@ -70,87 +75,61 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 - **Si Riot refuse l'endpoint « game en cours » (403)** : le bot le détecte, coupe le message « game en cours » et
   récupère quand même chaque résultat de fin de game via l'historique des matchs (vérifié chaque minute). Il réessaie toutes les 30 min.
 
-## Héberger sur AWS EC2 avec déploiement automatique
+## Héberger avec Coolify (déploiement automatique)
 
-Chaque push sur `main` lance les tests, puis — s'ils passent — copie le code sur le serveur et relance le bot
-(workflow `.github/workflows/deploy.yml`). Le `.env` et `data/` restent sur le serveur et ne sont jamais écrasés.
+Le bot tourne sur un VPS (ex. AWS EC2 **t3.small**, 2 Go de RAM minimum pour Coolify) où est installé
+[Coolify](https://coolify.io). Chaque push sur `main` lance les tests, puis — s'ils passent — demande à Coolify
+de reconstruire l'image et de relancer le bot (workflow `.github/workflows/deploy.yml`).
+Une pull request lance seulement les tests.
 
-> ⚠️ **Plan gratuit AWS** : un compte neuf a 100 $ de crédits (jusqu'à 200 $) pour **6 mois maximum**.
-> À la fin, AWS **ferme le compte** si tu n'es pas passé au plan payant (environ 10-12 $/mois ensuite pour ce bot).
-> Note-toi la date de fin dans ton agenda.
+```
+git push main ──► GitHub Actions : pytest ──► POST /api/v1/deploy ──► Coolify : build Dockerfile ──► bot relancé
+                                      └─ échec : rien n'est déployé, l'ancienne version continue de tourner
+```
 
 ### Une seule fois
 
-1. **Créer la machine** (console AWS → région **Europe (Paris)** en haut à droite → *EC2 → Launch instance*) :
-   - *Name* : `tft-tracker`
-   - *AMI* : **Ubuntu Server 24.04 LTS** (« Free tier eligible »)
-   - *Instance type* : **t3.micro** (« Free tier eligible », 1 Go de RAM)
-   - *Key pair* : *Create new key pair* → type **ED25519**, format **.pem** → le fichier se télécharge : garde-le précieusement
-   - *Network settings* : cocher **Allow SSH traffic from Anywhere** (0.0.0.0/0) — GitHub Actions se connecte
-     depuis des adresses qui changent ; l'accès reste protégé par la clé SSH
-   - *Storage* : 10 Go (gp3)
-   - *Launch instance*, puis note l'**adresse IPv4 publique** de l'instance.
-   - Conseillé : *EC2 → Elastic IPs → Allocate* puis *Associate* à l'instance, sinon l'adresse change à chaque
-     arrêt/redémarrage de la machine (il faudrait alors mettre à jour les secrets GitHub).
-2. **Se connecter depuis Windows** (PowerShell, dans le dossier du bot) :
-   ```powershell
-   # une seule fois : sinon ssh refuse la clé (« UNPROTECTED PRIVATE KEY FILE »)
-   icacls C:\chemin\vers\tft-tracker.pem /inheritance:r /grant:r "$($env:USERNAME):R"
-   scp -i C:\chemin\vers\tft-tracker.pem deploy\setup-server.sh ubuntu@IP:
-   ssh -i C:\chemin\vers\tft-tracker.pem ubuntu@IP
-   ```
-3. **Installer** (sur le serveur) : `sudo bash setup-server.sh`. Le script installe Docker, crée l'utilisateur
-   `deploy`, génère la clé de déploiement et affiche les 3 secrets à copier.
-4. **Ajouter les secrets GitHub** (*Settings → Secrets and variables → Actions*) :
-   `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_SSH_KEY`.
-5. **Remplir le `.env` du serveur** : `sudo nano /opt/tft-tracker/.env`, puis `sudo shred -u /root/tft-deploy-key`.
-6. **Premier déploiement** : onglet *Actions → CI/CD → Run workflow*.
-7. **Arrêter le bot sur ton PC** : deux bots avec le même token répondraient deux fois.
+1. **Le serveur** : Ubuntu 24.04, ports **22, 80 et 443** ouverts (Security Group). Docker doit venir
+   du dépôt officiel (`curl -fsSL https://get.docker.com | sudo sh`), **pas de snap** : Coolify ne le supporte pas.
+2. **Installer Coolify** (en root sur le serveur) : `curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash`,
+   puis créer le compte admin dans les 10 minutes sur `http://IP:8000`. Activer la 2FA (*Profile*).
+3. **HTTPS** : *Settings → URL* = `https://coolify.<IP>.sslip.io` (ou ton domaine). Coolify obtient un certificat
+   Let's Encrypt tout seul. Ensuite, le port 8000 peut être fermé dans le Security Group.
+4. **Accès au repo privé** : *Keys & Tokens → Private Keys → Generate ED25519*, puis ajouter la clé publique dans
+   GitHub (*Settings → Deploy keys*, **lecture seule**).
+5. **La ressource** : projet → *New resource → Private Repository (with Deploy Key)* :
+   - dépôt `git@github.com:LKayZe/tft-tracker.git`, branche `main`, build pack **Dockerfile** ;
+   - *Domains* : aucun (le bot n'a pas de site web) ;
+   - *Persistent Storage* : volume monté sur **`/app/data`** (sinon `tracker.db` est perdu à chaque déploiement) ;
+   - *Healthcheck* : type *Container command*, commande `python -m tracker.healthcheck`,
+     intervalle 60 s, timeout 10 s, 3 essais, start period 120 s ;
+   - *Advanced → Container naming* : **Consistent name (no rolling updates)**, sinon deux bots tournent
+     en même temps pendant chaque déploiement et répondent en double ;
+   - *Environment Variables* : `DISCORD_TOKEN`, `RIOT_API_KEY`, `DEFAULT_REGION` (et **pas** de `DEV_GUILD_ID`).
+6. **CI/CD** :
+   - *Settings → Advanced → API access* : activé ;
+   - *Keys & Tokens → API Tokens* : token avec la permission **deploy**, limité à la ressource tft-tracker ;
+   - GitHub, *Settings → Secrets and variables → Actions* : `COOLIFY_URL` (ex. `https://coolify.<IP>.sslip.io`,
+     sans `/` final) et `COOLIFY_TOKEN` ;
+   - l'UUID de la ressource (visible dans son URL Coolify) est dans `APP_UUID` du workflow.
+7. **Arrêter le bot partout ailleurs** : deux bots avec le même token répondraient deux fois.
 
-Pour garder l'historique, copie ta base avant le premier déploiement :
-`scp -i tft-tracker.pem data\tracker.db ubuntu@IP:` puis sur le serveur
-`sudo mv tracker.db /opt/tft-tracker/data/ && sudo chown deploy:deploy /opt/tft-tracker/data/tracker.db`.
+Pour garder l'historique, copie le contenu de `data/` dans le volume **avant** le premier démarrage
+(sur le serveur : `docker volume create <nom-du-volume>` puis extraire les fichiers dans
+`/var/lib/docker/volumes/<nom-du-volume>/_data`).
 
 ### Ensuite
 
-- Déployer = `git push` sur `main`. Une pull request lance seulement les tests.
-- Voir les logs : `ssh -i tft-tracker.pem ubuntu@IP` puis `cd /opt/tft-tracker && sudo docker compose logs -f`.
-- Changer la clé Riot : `sudo nano /opt/tft-tracker/.env` (rechargée automatiquement, pas besoin de redémarrer).
+- Déployer = `git push` sur `main` (ou *Actions → CI/CD → Run workflow*).
+- Logs : ressource tft-tracker → *Runtime Logs* (le bot) et *Deployment Logs* (les builds).
+- Changer la clé Riot : voir « Bon à savoir » ci-dessus.
+- Le token `COOLIFY_TOKEN` expire (1 an par défaut) : si un déploiement échoue en **401**, recrée-le et mets à jour le secret.
 
-## Alternative : Oracle Cloud (gratuit sans limite de durée)
+### Lancer avec Docker sans Coolify
 
-Même principe qu'EC2, seule la création de la machine change :
-
-### Une seule fois
-
-1. **Créer la machine** (cloud.oracle.com → *Compute → Instances → Create instance*) :
-   - *Image* : **Canonical Ubuntu 24.04**
-   - *Shape* : **VM.Standard.E2.1.Micro** (« Always Free-eligible »), ou Ampere **VM.Standard.A1.Flex** (1 OCPU, 6 Go) si disponible
-   - *Networking* : laisser « Assign a public IPv4 address » coché
-   - *Add SSH keys* : « Generate a key pair for me » → **Save private key** (garde ce fichier, c'est ta clé d'accès)
-   - *Create*, puis note l'**adresse IP publique** de l'instance.
-2. **Se connecter depuis Windows** (PowerShell, dans le dossier du bot) :
-   ```powershell
-   # une seule fois : sinon ssh refuse la clé (« UNPROTECTED PRIVATE KEY FILE »)
-   icacls C:\chemin\vers\ta-cle.key /inheritance:r /grant:r "$($env:USERNAME):R"
-   scp -i C:\chemin\vers\ta-cle.key deploy\setup-server.sh ubuntu@IP:
-   ssh -i C:\chemin\vers\ta-cle.key ubuntu@IP
-   ```
-3. **Installer** (sur le serveur) : `sudo bash setup-server.sh`. Le script installe Docker, crée l'utilisateur
-   `deploy`, génère la clé de déploiement et affiche les 3 secrets à copier.
-4. **Ajouter les secrets GitHub** (*Settings → Secrets and variables → Actions*) :
-   `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_SSH_KEY`.
-5. **Remplir le `.env` du serveur** : `sudo nano /opt/tft-tracker/.env`, puis `sudo shred -u /root/tft-deploy-key`.
-6. **Premier déploiement** : onglet *Actions → CI/CD → Run workflow*.
-7. **Arrêter le bot sur ton PC** : deux bots avec le même token répondraient deux fois.
-
-Pour garder l'historique, copie ta base avant le premier déploiement :
-`scp -i ta-cle.key data\tracker.db ubuntu@IP:` puis sur le serveur
-`sudo mv tracker.db /opt/tft-tracker/data/ && sudo chown deploy:deploy /opt/tft-tracker/data/tracker.db`.
-
-> ⚠️ Oracle peut arrêter les machines gratuites qu'il juge inactives (CPU très bas pendant 7 jours), ce qui est
-> le cas d'un bot Discord. Passer le compte en *Pay As You Go* évite ces arrêts ; les ressources Always Free
-> restent gratuites tant qu'on ne crée rien d'autre.
+`docker compose up -d --build` dans le dossier du bot (avec un `.env` rempli) : c'est ce que fait
+`docker-compose.yml`. Utilise **`docker compose`** (Compose v2) : l'ancien `docker-compose` 1.x plante avec
+`KeyError: 'ContainerConfig'` sur les versions récentes de Docker.
 
 ## Tests
 

@@ -4,6 +4,5 @@
 .venv
 data
 tests
-deploy
 __pycache__
 *.pyc
