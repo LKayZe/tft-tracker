@@ -78,6 +78,9 @@ class FakeEmojis:
     def trait_style(self, style):
         return f"<:trait_{style}:1>"
 
+    async def trait_icon(self, api, style, url):
+        return f"<:t{style[0]}_{api}:1>" if url else self.trait_style(style)
+
 
 class FakeRiot:
     key_invalid = False
@@ -777,3 +780,75 @@ def test_recap_after_downtime_only_last_day(tmp_path):
     db.add_result("M2", "p-a", 2, 20, _paris(2026, 12, 3, 22, 0))
     asyncio.run(recap.check(now=_paris(2026, 12, 4, 9, 0)))
     assert len(channel.sent) == 1 and "3 décembre" in channel.sent[0].embeds[0].title
+
+
+# ---------------------------------------------------------------- icônes d'objets et de synergies
+def test_item_key_matches_set_variants():
+    from tracker.assets import item_key
+    k = item_key("TFT_Item_ZekesHerald")
+    assert k == "zekesherald"
+    assert item_key("TFT_Item_Artifact_ZekesHerald") == k
+    assert item_key("TFT19_Item_ZekesHerald") == k
+    assert item_key("DA_ZekesHerald19") == k
+    assert item_key("DA_Mosher19_Emblem") == item_key("TFT19_Item_MosherEmblemItem") == "mosheremblem"
+    assert item_key("TFT5_Item_InfinityEdgeRadiant") != item_key("TFT_Item_InfinityEdge")  # objets radieux distincts
+
+
+def test_gamedata_item_falls_back_to_alias_with_icon():
+    from tracker.assets import GameData
+    data = {"items": [
+        {"apiName": "TFT_Item_Artifact_ZekesHerald", "name": "Héraut de Zeke", "icon": "ASSETS/Items/Zeke.tex"},
+        {"apiName": "TFT19_Item_ZekesHerald", "name": "Héraut de Zeke", "icon": "{0123abcd}"},   # icône inconnue
+    ], "setData": []}
+    g = GameData(None, "/tmp", "fr_fr")
+    units, items, traits, aliases = {}, {}, {}, {}
+    GameData._ingest(data, "https://cd", units, items, traits, aliases)
+    g.items, g.item_aliases = items, aliases
+    for api in ("TFT19_Item_ZekesHerald", "DA_ZekesHerald19"):         # variante sans icône, puis inconnue
+        e = g.item(api)
+        assert e["name"] == "Héraut de Zeke" and e["icon"] == "https://cd/game/assets/items/zeke.png"
+    assert g.item("DA_Inconnu19")["icon"] is None                      # rien d'approchant : nom de secours
+
+
+def test_explore_emblem_and_trait_files():
+    from tracker.explore import emblem_file, trait_file, trait_key
+    files = ["t_mosher_emblem.png", "t_19_vanguard_emblem.png", "t_mosher19.png", "trait_icon_19_vanguard.png",
+             "t_twistedfate_trait.png", "iconitem"]
+    assert emblem_file("DA_Mosher19_Emblem", files) == "t_mosher_emblem.png"
+    assert emblem_file("DA_Vanguard19_Emblem", files) == "t_19_vanguard_emblem.png"
+    assert emblem_file("TFT19_Item_MosherEmblemItem", files) == "t_mosher_emblem.png"
+    assert trait_key("DA_TwistedFate19_UniqueTrait") == "twistedfate"
+    assert trait_file("DA_Mosher19", files) == "t_mosher19.png"
+    assert trait_file("DA_Vanguard19", files) == "trait_icon_19_vanguard.png"
+    assert trait_file("DA_TwistedFate19_UniqueTrait", files) == "t_twistedfate_trait.png"
+    assert trait_file("DA_Absent19", files) is None
+
+
+def test_trait_emoji_png_draws_logo_on_hexagon():
+    import io
+    from PIL import Image, ImageDraw
+    from tracker.assets import TRAIT_COLORS, trait_emoji_png
+    logo = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(logo).ellipse((8, 8, 56, 56), fill=(255, 255, 255, 255))   # logo blanc, comme CommunityDragon
+    raw = io.BytesIO()
+    logo.save(raw, format="PNG")
+    out = Image.open(io.BytesIO(trait_emoji_png(raw.getvalue(), TRAIT_COLORS["gold"]))).convert("RGBA")
+    assert out.size == (96, 96)
+    assert out.getpixel((48, 48))[:3] == (28, 24, 20)                # centre : logo sombre
+    assert out.getpixel((48, 20))[:3] == TRAIT_COLORS["gold"]       # entre logo et bord : hexagone doré
+    assert out.getpixel((48, 9))[:3] == tuple(int(v * 0.55) for v in TRAIT_COLORS["gold"])  # liseré
+    assert out.getpixel((1, 1))[3] == 0                             # coins transparents
+
+
+def test_trait_line_uses_logo_when_known():
+    from tracker import embeds
+
+    class Data(FakeData):
+        def trait(self, api):
+            return {"name": fallback_name(api), "icon": "https://x/t.png" if api == "DA_Mosher19" else None}
+
+    traits = [{"name": "DA_Mosher19", "style": 3, "num_units": 4, "tier_total": 3},
+              {"name": "DA_Absent19", "style": 1, "num_units": 2, "tier_total": 3},
+              {"name": "DA_Off19", "style": 0, "num_units": 1, "tier_total": 3}]
+    line = asyncio.run(embeds.trait_line(traits, Data(), FakeEmojis()))
+    assert line == "<:tg_DA_Mosher19:1> Mosher (4), <:trait_bronze:1> Absent (2)"
