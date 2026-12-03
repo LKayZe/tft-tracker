@@ -49,7 +49,8 @@ SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSa
                  "KaiSa": "Kai'Sa", "Kaisa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
                  "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench",
                  # Set 19 : nom interne de la synergie -> nom affiché en jeu (le logo et l'emblème portent ce nom)
-                 "Mosher": "Slayer"}
+                 "Mosher": "Slayer", "DemonVision": "Rock", "Glitterbomb": "Hyperpop",
+                 "Virtuosos": "Classical", "Oceansong": "Beach Pop"}
 
 
 def fallback_name(api_name: str) -> str:
@@ -71,6 +72,69 @@ def fallback_name(api_name: str) -> str:
     if label.endswith(" Emblem"):
         label = "Emblème " + label[: -len(" Emblem")]
     return label or api_name
+
+
+# Noms de synergies affichés en jeu (en anglais), indexés par nom interne normalisé (minuscules, sans
+# chiffres ni séparateurs). Utile pour un set que CommunityDragon ne décrit pas encore : l'API Riot ne
+# renvoie que des noms internes, parfois très différents du nom en jeu (Mosher -> Slayer…).
+TRAIT_NAMES = {
+    # Set 19 : origines
+    "beachpop": "Beach Pop", "oceansong": "Beach Pop",
+    "classical": "Classical", "virtuoso": "Classical", "virtuosos": "Classical",
+    "gufeng": "Gu Feng", "heavenscale": "Gu Feng",
+    "hyperpop": "Hyperpop", "glitterbomb": "Hyperpop",
+    "rock": "Rock", "demonvision": "Rock",
+    "edm": "EDM", "heartsteel": "Heartsteel", "illbeats": "Illbeats", "ionicspark": "Ionic Spark",
+    "jazz": "Jazz", "kda": "K/DA", "pentakill": "Pentakill", "rnb": "R&B", "truedamage": "True Damage",
+    "eightbit": "8-Bit", "8bit": "8-Bit", "beatmaster": "Beat Master", "boyband": "Boy Band",
+    "composer": "Composer", "country": "Country", "disco": "Disco", "emo": "Emo", "freestyle": "Freestyle",
+    "goth": "Goth", "hypeman": "Hype Man", "indie": "Indie", "mariachi": "Mariachi",
+    "melodicheart": "Melodic Heart", "onemonsterband": "One Monster Band", "producer": "Producer",
+    "recordmogul": "Record Mogul", "synthwave": "Synthwave", "tango": "Tango", "windblessed": "Windblessed",
+    # Set 19 : classes
+    "arcanist": "Arcanist", "bodyguard": "Bodyguard", "choreographer": "Choreographer", "collab": "Collab",
+    "encore": "Encore", "frontman": "Frontman", "hitmaker": "Hitmaker", "juggernaut": "Juggernaut",
+    "manager": "Manager", "prodigy": "Prodigy", "renegade": "Renegade", "slayer": "Slayer", "mosher": "Slayer",
+    "swiftstriker": "Swiftstriker", "trickshot": "Trickshot",
+}
+
+# Synergies propres à un champion (l'API les nomme d'après le champion : DA_TwistedFate19_UniqueTrait).
+UNIQUE_TRAIT_NAMES = {
+    "missfortune": "8-Bit", "rell": "Beat Master", "rakan": "Boy Band", "malzahar": "Composer",
+    "alistar": "Country", "nunu": "Disco", "nunuwillump": "Disco", "amumu": "Emo", "akali": "Freestyle",
+    "zeri": "Goth", "teemo": "Hype Man", "seraphine": "Indie", "nidalee": "Mariachi", "gwen": "Melodic Heart",
+    "baron": "One Monster Band", "baronnashor": "One Monster Band", "sona": "Producer",
+    "drmundo": "Record Mogul", "mundo": "Record Mogul", "garen": "Synthwave", "twistedfate": "Tango",
+    "janna": "Windblessed",
+}
+
+
+def _trait_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def trait_name(api_name: str) -> str:
+    """Nom en jeu (anglais) d'une synergie à partir de son nom technique.
+
+    'DA_Mosher19' -> 'Slayer'   'DA_KDA19' -> 'K/DA'   'DA_TwistedFate19_UniqueTrait' -> 'Tango'
+    Inconnue : nom technique rendu lisible ('TFT16_Bastion' -> 'Bastion').
+    """
+    name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
+    name = re.sub(r"^\d+_", "", name)
+    unique = re.search(r"_?(Unique|RisingStar)Trait\d*", name)
+    base = re.sub(r"_?(Unique|RisingStar)Trait\d*", "", name)
+    base = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", base)
+    key = _trait_key(base)
+    if unique and key in UNIQUE_TRAIT_NAMES:
+        return UNIQUE_TRAIT_NAMES[key]
+    if key in TRAIT_NAMES:
+        return TRAIT_NAMES[key]
+    for part in base.split("_"):                       # 'Seraphine_Indie' -> 'Indie'
+        if _trait_key(part) in TRAIT_NAMES:
+            return TRAIT_NAMES[_trait_key(part)]
+    if not unique and key in UNIQUE_TRAIT_NAMES:
+        return UNIQUE_TRAIT_NAMES[key]
+    return fallback_name(api_name)
 
 
 def item_key(api_name: str) -> str:
@@ -108,6 +172,7 @@ class GameData:
         self.items: dict[str, dict] = {}
         self.item_aliases: dict[str, dict] = {}
         self.traits: dict[str, dict] = {}
+        self.trait_names_en: dict[str, str] = {}      # synergies toujours affichées en anglais, comme en jeu
         self.companions: dict[str, str] = {}
         self.loaded_at = 0.0
         self.forced_at = 0.0
@@ -191,6 +256,17 @@ class GameData:
             del data
         if units or items or traits:
             self.units, self.items, self.traits, self.item_aliases = units, items, traits, aliases
+        names_en = {api: t["name"] for api, t in traits.items()} if self.lang.startswith("en") else {}
+        if not names_en:
+            for base, filename in ((CDRAGON, "cdragon_tft_en_us.json"), (CDRAGON_PBE, "cdragon_tft_pbe_en_us.json")):
+                data = await self._cached_json(f"{base}/cdragon/tft/en_us.json", filename, force)
+                for st in (data or {}).get("setData", []):
+                    for t in st.get("traits", []):
+                        if t.get("apiName") and t.get("name") and t["apiName"] not in names_en:
+                            names_en[t["apiName"]] = t["name"]
+                del data
+        if names_en:
+            self.trait_names_en = names_en
         comps = await self._cached_json(COMPANIONS_URL, "companions.json", force)
         if comps:
             self.companions = {c["contentId"]: plugin_asset_url(c.get("loadoutsIcon"))
@@ -238,7 +314,9 @@ class GameData:
         return entry or alias or {"name": fallback_name(api), "icon": None}
 
     def trait(self, api: str) -> dict:
-        return self.traits.get(api) or {"name": fallback_name(api), "icon": None}
+        """Synergie : nom anglais (comme en jeu) quelle que soit la langue des autres noms."""
+        entry = self.traits.get(api) or {"icon": None}
+        return {**entry, "name": self.trait_names_en.get(api) or trait_name(api)}
 
     def companion_icon(self, companion: dict | None) -> str | None:
         if not companion:
