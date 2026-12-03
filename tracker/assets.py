@@ -47,14 +47,16 @@ def plugin_asset_url(path: str | None) -> str | None:
 # Noms connus que la mise en forme automatique rendrait mal
 SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSai": "Rek'Sai",
                  "KaiSa": "Kai'Sa", "Kaisa": "Kai'Sa", "ChoGath": "Cho'Gath", "VelKoz": "Vel'Koz", "KhaZix": "Kha'Zix",
-                 "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench"}
+                 "BelVeth": "Bel'Veth", "MonkeyKing": "Wukong", "JarvanIV": "Jarvan IV", "TahmKench": "Tahm Kench",
+                 # Set 19 : nom interne de la synergie -> nom affiché en jeu (le logo et l'emblème portent ce nom)
+                 "Mosher": "Slayer"}
 
 
 def fallback_name(api_name: str) -> str:
     """Nom lisible à partir d'un nom technique, quand CommunityDragon ne le connaît pas encore.
 
     'TFT16_KobukoYuumi' -> 'Kobuko Yuumi'   'DA_Galio19' -> 'Galio'
-    'DA_TwistedFate19_UniqueTrait' -> 'Twisted Fate'   'DA_Mosher19_Emblem' -> 'Emblème Mosher'
+    'DA_TwistedFate19_UniqueTrait' -> 'Twisted Fate'   'DA_Mosher19_Emblem' -> 'Emblème Slayer'
     'DA_18_Elderwood' -> 'Elderwood'   'TFT_Item_InfinityEdge' -> 'Infinity Edge'
     """
     name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
