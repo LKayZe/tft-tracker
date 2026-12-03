@@ -61,8 +61,9 @@ def pick_portrait(files: list[str]) -> str | None:
 # Set 19 : certaines synergies ont un nom interne différent du nom affiché, et leurs fichiers
 # (logo, parfois l'emblème) portent le nom affiché. 'Mosher' est la synergie Slayer (dossier traits/mosher/,
 # mais t_traiticon_19_slayer.png et t_slayer19_emblem.png) ; 'DemonVision' est Rock (logo
-# t_traiticon_19_rock.png, augment « rock » dans traits/demonvision/, mais emblème t_demonvision19_emblem.png).
-TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock"}
+# t_traiticon_19_rock.png, augment « rock » dans traits/demonvision/, mais emblème t_demonvision19_emblem.png) ;
+# 'Glitterbomb' est Hyperpop (logo t_traiticon_19_hyperpop.png et emblème t_hyperpop19_emblem.png).
+TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock", "glitterbomb": "hyperpop"}
 
 
 def emblem_file(api_name: str, files: list[str]) -> str | None:

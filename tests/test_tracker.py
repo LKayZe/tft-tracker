@@ -923,3 +923,12 @@ def test_set19_demonvision_is_rock():
     iconitem = ["t_demonvision19_emblem.png", "t_slayer19_emblem.png"]
     assert emblem_file("DA_DemonVision19_Emblem", iconitem) == "t_demonvision19_emblem.png"
     assert emblem_file("DA_Mosher19_Emblem", iconitem) == "t_slayer19_emblem.png"
+
+
+def test_set19_glitterbomb_is_hyperpop():
+    from tracker.assets import fallback_name
+    from tracker.explore import emblem_file, trait_file
+    assert fallback_name("DA_Glitterbomb19") == "Hyperpop"
+    assert trait_file("DA_Glitterbomb19", ["t_traiticon_19_hyperpop.png", "t_traiticon_19_hypeman.png"]) \
+        == "t_traiticon_19_hyperpop.png"
+    assert emblem_file("DA_Glitterbomb19_Emblem", ["t_hyperpop19_emblem.png"]) == "t_hyperpop19_emblem.png"
