@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:   # bouton « Run workflow » pour redéployer à la main
+  workflow_dispatch:   # bouton « Run workflow » pour relancer tests + déploiement à la main
 
 jobs:
   test:
@@ -19,6 +19,7 @@ jobs:
       - run: python -m pytest -q
 
   deploy:
+    # Après des tests verts sur main : demande à Coolify (sur le VPS) de redéployer le bot.
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -26,54 +27,24 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     env:
-      HOST: ${{ secrets.DEPLOY_HOST }}
-      APP_DIR: /opt/tft-tracker
+      COOLIFY_URL: ${{ secrets.COOLIFY_URL }}       # ex. http://13.50.226.35:8000 (sans / final)
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}   # Coolify > Keys & Tokens > API Tokens (permission « deploy »)
+      APP_UUID: jawnbagaaok7fw4hgyyeec8g            # ressource tft-tracker dans Coolify
     steps:
-      - uses: actions/checkout@v4
-
       - name: Vérifier les secrets
-        env:
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
           missing=""
-          [ -n "$HOST" ]  || missing="$missing DEPLOY_HOST"
-          [ -n "$KEY" ]   || missing="$missing DEPLOY_SSH_KEY"
-          [ -n "$KNOWN" ] || missing="$missing DEPLOY_KNOWN_HOSTS"
+          [ -n "$COOLIFY_URL" ]   || missing="$missing COOLIFY_URL"
+          [ -n "$COOLIFY_TOKEN" ] || missing="$missing COOLIFY_TOKEN"
           if [ -n "$missing" ]; then
             echo "::error::Secrets manquants :$missing (Settings > Secrets and variables > Actions)"
             exit 1
           fi
 
-      - name: Configurer SSH
-        env:
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: Lancer le déploiement Coolify
         run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
-
-      - name: Copier le code sur le serveur
-        # .env et data/ ne sont jamais envoyés ni supprimés : ils vivent sur le serveur
-        run: |
-          rsync -az --delete \
-            --exclude '.git/' --exclude '.github/' --exclude '.env' \
-            --exclude 'data/' --exclude '.venv/' --exclude '__pycache__/' \
-            ./ "deploy@$HOST:$APP_DIR/"
-
-      - name: Reconstruire et relancer le bot
-        run: |
-          ssh "deploy@$HOST" "cd $APP_DIR && test -s .env && docker compose up -d --build --remove-orphans && docker image prune -f"
-
-      - name: Vérifier que le bot tourne
-        run: |
-          sleep 20
-          ssh "deploy@$HOST" "cd $APP_DIR && docker compose ps && docker compose logs --tail 30"
-          state=$(ssh "deploy@$HOST" "docker inspect -f '{{.State.Running}} {{.RestartCount}}' \$(cd $APP_DIR && docker compose ps -q tft-tracker)")
-          echo "État du conteneur : $state"
-          case "$state" in
-            "true 0") echo "✅ Bot déployé et en marche" ;;
-            *) echo "::error::Le bot ne tourne pas correctement (voir les logs ci-dessus)"; exit 1 ;;
-          esac
+          curl --fail-with-body -sS --max-time 30 \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
+            "$COOLIFY_URL/api/v1/deploy?uuid=$APP_UUID&force=false"
+          echo
+          echo "✅ Déploiement demandé à Coolify (suivi : Deployment Logs de la ressource tft-tracker)"
