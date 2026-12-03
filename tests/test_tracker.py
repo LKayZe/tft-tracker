@@ -943,3 +943,27 @@ def test_set19_virtuosos_classical_and_oceansong_beach_pop():
     assert fallback_name("DA_Oceansong19_Emblem") == "Emblème Beach Pop"
     assert emblem_file("DA_Oceansong19_Emblem", ["t_oceansong19_emblem.png"]) == "t_oceansong19_emblem.png"
     assert trait_file("DA_Oceansong19", ["t_traiticon_19_rock.png", "t_traiticon_19_indie.png"]) is None
+
+
+def test_trait_names_in_english_like_in_game():
+    from tracker.assets import trait_name
+    cases = {
+        "DA_Mosher19": "Slayer", "DA_DemonVision19": "Rock", "DA_Glitterbomb19": "Hyperpop",
+        "DA_Virtuosos19": "Classical", "DA_Oceansong19": "Beach Pop", "DA_Heavenscale19": "Gu Feng",
+        "DA_KDA19": "K/DA", "DA_RnB19": "R&B", "DA_TrueDamage19": "True Damage", "DA_IonicSpark19": "Ionic Spark",
+        "DA_IllBeats19": "Illbeats", "DA_HypeMan19": "Hype Man", "DA_SwiftStriker19": "Swiftstriker",
+        "DA_Frontman19": "Frontman", "DA_19_Arcanist": "Arcanist", "DA_OneMonsterBand19": "One Monster Band",
+        "DA_TwistedFate19_UniqueTrait": "Tango", "DA_Seraphine19_RisingStarTrait": "Indie",
+        "DA_MissFortune19_UniqueTrait": "8-Bit", "TFT16_Bastion": "Bastion",
+    }
+    for api, expected in cases.items():
+        assert trait_name(api) == expected, api
+
+
+def test_gamedata_trait_uses_english_name_even_with_french_data():
+    from tracker.assets import GameData
+    data = GameData(None, "/tmp", "fr_fr")
+    data.traits = {"TFT16_Bastion": {"name": "Rempart", "icon": "https://x/b.png"}}
+    data.trait_names_en = {"TFT16_Bastion": "Bastion"}
+    assert data.trait("TFT16_Bastion") == {"name": "Bastion", "icon": "https://x/b.png"}
+    assert data.trait("DA_Mosher19") == {"name": "Slayer", "icon": None}
