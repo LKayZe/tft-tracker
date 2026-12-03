@@ -108,8 +108,8 @@ class RiotClient:
                     # de la clé sans qu'elle soit expirée) : la clé n'est plus valable
                     if resp.status == 401 or (resp.status == 403 and "/spectator/" not in path):
                         if not self.key_invalid:
-                            log.error("Clé Riot refusée (%s) : expirée ou invalide. Régénère-la et mets à jour "
-                                      ".env (rechargé automatiquement).", resp.status)
+                            log.error("Clé Riot refusée (%s) : expirée ou invalide. Régénère-la puis utilise "
+                                      "/setkey (ou mets à jour .env en local).", resp.status)
                         self.key_invalid = True
                     if resp.status >= 500 and attempt < 3:
                         await asyncio.sleep(2 * (attempt + 1))
@@ -144,6 +144,17 @@ class RiotClient:
         return await self._get(platform, f"/lol/spectator/v5/active-games/by-summoner/{puuid}")
 
     # --- tft-league-v1 ---
+    async def check_key(self, key: str, platform: str = "euw1") -> int:
+        """Teste une clé (sans changer celle en service) : renvoie le code HTTP, 0 si Riot est injoignable."""
+        await self.limiters.setdefault(platform, RateLimiter()).acquire()
+        url = f"https://{platform}.api.riotgames.com/tft/status/v1/platform-data"
+        try:
+            async with self.session.get(url, headers={"X-Riot-Token": key},
+                                        timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                return resp.status
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            return 0
+
     async def raw_status(self, host: str, path: str) -> tuple[int, object]:
         """Pour /diagnostic : renvoie (code HTTP, corps JSON ou texte) sans lever d'erreur."""
         await self.limiters.setdefault(host, RateLimiter()).acquire()

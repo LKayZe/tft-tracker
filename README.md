@@ -48,15 +48,19 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 | `/leaderboard` | Classement |
 | `/lastgame Pseudo#TAG` | Affiche la carte de sa dernière ranked — pratique pour tester sans jouer |
 | `/diagnostic Pseudo#TAG` | Montre ce que l'API Riot répond pour ce joueur (rang, game en cours, historique) |
+| `/setkey <clé>` | Remplace la clé API Riot (serveur des alertes uniquement, réservé à `KEY_ALERT_USER_ID`) |
 
 ## Bon à savoir
 
 - **Clé Riot de dev = 24 h.** Environ 3 h avant l'expiration, le bot poste une alerte (avec mention) sur le serveur
   configuré par `KEY_ALERT_GUILD_ID`, puis une autre si la clé expire. Régénère-la sur developer.riotgames.com, puis :
-  - **en local** : colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage ;
-  - **sur Coolify** : remplace `RIOT_API_KEY` dans *Environment Variables* puis clique **Restart**
-    (pas de fichier `.env` dans le conteneur, donc pas de rechargement à chaud). Fais le Restart juste après
-    avoir généré la clé : c'est lui qui remet le compteur des 24 h à zéro.
+  - **`/setkey <clé>`** (le plus simple, marche partout) : la commande n'existe que sur le serveur des alertes et
+    seul `KEY_ALERT_USER_ID` peut l'utiliser. Le bot teste la clé auprès de Riot, l'adopte tout de suite si elle
+    marche (sinon il garde l'ancienne), remet le compteur des 24 h à zéro et répond en message éphémère.
+    La clé est gardée dans `tracker.db` : elle survit aux redémarrages et redéploiements, tant que `RIOT_API_KEY`
+    n'est pas modifiée entre-temps (dans ce cas, c'est la nouvelle valeur de l'environnement qui gagne) ;
+  - **en local** : ou colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage ;
+  - **sur Coolify** : ou remplace `RIOT_API_KEY` dans *Environment Variables* puis clique **Restart**.
 
   Le bot confirme dans Discord dès que la nouvelle clé fonctionne.
   Une clé qui marche encore après 25 h est considérée comme permanente (clé personnelle) : plus d'alertes.

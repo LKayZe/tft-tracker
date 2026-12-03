@@ -103,6 +103,9 @@ class FakeRiot:
     async def match(self, mid, platform):
         return self.match_obj
 
+    async def check_key(self, key, platform="euw1"):
+        return 200 if key.startswith("RGAPI-good") else 403
+
 
 class FakeMessage:
     def __init__(self, embed, mid):
@@ -549,3 +552,120 @@ def test_healthcheck_heartbeat(tmp_path, monkeypatch):
     healthcheck.beat()
     assert healthcheck.is_healthy()                # battement récent
     assert not healthcheck.is_healthy(now=time.time() + 181)  # trop vieux (> 3 min)
+
+
+def test_setkey_rejects_bad_key_and_keeps_old(tmp_path):
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    ok, msg = asyncio.run(kw.set_key("RGAPI-bad", now=1000.0))
+    assert not ok and "HTTP 403" in msg
+    assert riot.api_key == "RGAPI-old" and not kw.db.get_meta("key_override")
+
+
+def test_setkey_switches_key_resets_timer_and_confirms(tmp_path):
+    import os
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    t0 = os.path.getmtime(env)
+    riot.key_invalid = True                                   # la clé a expiré
+    asyncio.run(kw.check(now=t0 + 24 * 3600 + 60))
+    assert "a expiré" in channel.sent[-1] and "/setkey" in channel.sent[-1]
+
+    now = t0 + 25 * 3600
+    ok, msg = asyncio.run(kw.set_key("RGAPI-good-1", now=now))
+    assert ok and msg.startswith("✅")
+    assert riot.api_key == "RGAPI-good-1" and riot.key_invalid is False
+    assert kw.db.get_meta("key_override") == "RGAPI-good-1"
+    assert float(kw.db.get_meta("key_seen_at")) == now        # compteur des 24 h remis à maintenant (pas au .env)
+
+    asyncio.run(kw.check(now=now + 60))                       # confirmation dans le salon, sans mention
+    assert "Nouvelle clé" in channel.sent[-1] and "<@" not in channel.sent[-1]
+    n = len(channel.sent)
+    asyncio.run(kw.check(now=now + 20 * 3600))                # pas d'alerte avant ~21 h
+    assert len(channel.sent) == n
+    asyncio.run(kw.check(now=now + 21 * 3600 + 60))
+    assert "expire bientôt" in channel.sent[-1]
+
+
+def test_setkey_survives_restart_until_env_changes(tmp_path):
+    from tracker.keywatch import KeyWatch
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    asyncio.run(kw.set_key("RGAPI-good-1", now=1000.0))
+    asyncio.run(kw.set_key("RGAPI-good-2", now=2000.0))       # deux /setkey d'affilée
+
+    riot2 = FakeRiot()                                        # redémarrage : RIOT_API_KEY inchangée
+    riot2.api_key = "RGAPI-old"
+    KeyWatch(FakeClient(channel), kw.db, riot2, str(env), 1187178196219723907, 386870742811410434)
+    assert riot2.api_key == "RGAPI-good-2"
+
+    riot3 = FakeRiot()                                        # redémarrage après mise à jour de RIOT_API_KEY
+    riot3.api_key = "RGAPI-from-coolify"
+    KeyWatch(FakeClient(channel), kw.db, riot3, str(env), 1187178196219723907, 386870742811410434)
+    assert riot3.api_key == "RGAPI-from-coolify" and not kw.db.get_meta("key_override")
+
+
+def test_env_reload_overrides_setkey(tmp_path):
+    import os
+    kw, riot, channel, env = make_keywatch(tmp_path)
+    asyncio.run(kw.set_key("RGAPI-good-1", now=1000.0))
+    env.write_text("DISCORD_TOKEN=x\nRIOT_API_KEY=RGAPI-local\n")
+    os.utime(env, (5000, 5000))
+    asyncio.run(kw.check(now=5010.0))
+    assert riot.api_key == "RGAPI-local" and not kw.db.get_meta("key_override")
+
+
+def test_setkey_command_only_on_alert_guild():
+    import types
+    import discord
+    from discord import app_commands
+    from tracker import commands
+    client = discord.Client(intents=discord.Intents.none())
+    bot = types.SimpleNamespace(tree=app_commands.CommandTree(client),
+                                config=types.SimpleNamespace(key_alert_guild_id=111, key_alert_user_id=222))
+    commands.register(bot)
+    assert "setkey" not in [c.name for c in bot.tree.get_commands()]                      # pas global
+    assert [c.name for c in bot.tree.get_commands(guild=discord.Object(id=111))] == ["setkey"]
+    assert commands.re.fullmatch(commands.KEY_PATTERN, "RGAPI-1234abcd-12ab-34cd-56ef-1234567890ab")
+    assert not commands.re.fullmatch(commands.KEY_PATTERN, "RGAPI-nope")
+
+
+def test_setkey_command_refuses_others():
+    import types
+    import discord
+    from discord import app_commands
+    from tracker import commands
+
+    calls = []
+
+    class Resp:
+        async def send_message(self, text, ephemeral=False):
+            calls.append(("send", text, ephemeral))
+
+        async def defer(self, ephemeral=False, thinking=False):
+            calls.append(("defer", ephemeral))
+
+    class Followup:
+        async def send(self, text, ephemeral=False):
+            calls.append(("followup", text, ephemeral))
+
+    class KW:
+        async def set_key(self, key):
+            calls.append(("set_key", key))
+            return True, "✅ ok"
+
+    def inter(guild_id, user_id):
+        return types.SimpleNamespace(guild_id=guild_id, user=types.SimpleNamespace(id=user_id),
+                                     response=Resp(), followup=Followup())
+
+    client = discord.Client(intents=discord.Intents.none())
+    bot = types.SimpleNamespace(tree=app_commands.CommandTree(client), keywatch=KW(),
+                                config=types.SimpleNamespace(key_alert_guild_id=111, key_alert_user_id=222))
+    commands.register(bot)
+    cmd = bot.tree.get_command("setkey", guild=discord.Object(id=111))
+    key = "RGAPI-1234abcd-12ab-34cd-56ef-1234567890ab"
+
+    asyncio.run(cmd.callback(inter(111, 999), key))           # autre personne
+    asyncio.run(cmd.callback(inter(333, 222), key))           # bonne personne, autre serveur
+    assert [c[0] for c in calls] == ["send", "send"] and all("⛔" in c[1] and c[2] for c in calls)
+
+    calls.clear()
+    asyncio.run(cmd.callback(inter(111, 222), key))           # toi, sur le serveur des alertes
+    assert calls == [("defer", True), ("set_key", key), ("followup", "✅ ok", True)]
