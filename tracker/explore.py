@@ -59,8 +59,8 @@ def pick_portrait(files: list[str]) -> str | None:
 
 
 def emblem_file(api_name: str, files: list[str]) -> str | None:
-    """'DA_Mosher19_Emblem' -> 't_mosher19_emblem.png' (ou 't_mosher_emblem.png')."""
-    m = re.match(r"^(?:DA_|TFT\d*_)?(.+?)_Emblem$", api_name)
+    """'DA_Mosher19_Emblem' -> 't_mosher19_emblem.png' (ou 't_mosher_emblem.png', 't_19_mosher_emblem.png'…)."""
+    m = re.match(r"^(?:DA_|TFT\d*_)?(?:Item_)?(.+?)_?Emblem(?:Item)?$", api_name)
     if not m:
         return None
     trait = m.group(1).lower()
@@ -68,7 +68,36 @@ def emblem_file(api_name: str, files: list[str]) -> str | None:
     for candidate in (f"t_{trait}_emblem.png", f"t_{trait_no_set}_emblem.png"):
         if candidate in files:
             return candidate
+    wanted = _norm(trait_no_set) + "emblem"           # rapprochement souple, chiffres et séparateurs ignorés
+    for f in files:
+        if f.endswith(".png") and _norm(re.sub(r"^t_|\.png$", "", f)) == wanted:
+            return f
     return None
+
+
+def trait_key(api_name: str) -> str:
+    """'DA_Mosher19' -> 'mosher', 'TFT13_Academy' -> 'academy', 'DA_TwistedFate19_UniqueTrait' -> 'twistedfate'."""
+    name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
+    name = re.sub(r"^\d+_", "", name)
+    name = re.sub(r"_?(Unique|RisingStar)Trait\d*$", "", name)
+    return _norm(name)
+
+
+def trait_file(api_name: str, files: list[str]) -> str | None:
+    """Icône de synergie dans un listing (hors emblèmes) : 't_mosher19.png', 'trait_icon_19_mosher.png'…"""
+    key = trait_key(api_name)
+    if len(key) < 3:
+        return None
+    best = None
+    for f in files:
+        if not f.endswith(".png") or "emblem" in f.lower():
+            continue
+        stem = _norm(re.sub(r"^(t_|trait_?icon_|icon_)", "", f.lower()[:-4]))
+        if stem == key:
+            return f
+        if best is None and stem.startswith(key) and len(stem) - len(key) <= 6:
+            best = f                                    # ex. 't_mosher_trait.png'
+    return best
 
 
 class ExploreIcons:
@@ -128,3 +157,20 @@ class ExploreIcons:
             return f"{EXPLORE}/tft/{channel}/{root}{f}" if f else None
 
         return await self._resolve(f"emblem:{set_number}:{api_name}", finder)
+
+    async def trait_icon(self, api_name: str, set_number: int) -> str | None:
+        """Logo de synergie : dossier _traiticons/ puis ses sous-dossiers (hors iconitem, réservé aux emblèmes)."""
+        root = f"tft/plugins/gamefeatures/set_{set_number}/content/traits/_traiticons/"
+
+        async def finder(channel: str) -> str | None:
+            entries = await self._list(channel, root)
+            f = trait_file(api_name, entries)
+            if f:
+                return f"{EXPLORE}/tft/{channel}/{root}{f}"
+            for sub in [e for e in entries if "." not in e and e.lower() != "iconitem"][:6]:
+                f = trait_file(api_name, await self._list(channel, f"{root}{sub}/"))
+                if f:
+                    return f"{EXPLORE}/tft/{channel}/{root}{sub}/{f}"
+            return None
+
+        return await self._resolve(f"trait:{set_number}:{api_name}", finder)

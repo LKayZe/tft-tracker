@@ -71,6 +71,22 @@ def fallback_name(api_name: str) -> str:
     return label or api_name
 
 
+def item_key(api_name: str) -> str:
+    """Clé de rapprochement d'un objet, indépendante des préfixes du set.
+
+    'TFT_Item_Artifact_ZekesHerald', 'TFT19_Item_ZekesHerald' et 'DA_ZekesHerald19' -> 'zekesherald'.
+    Sert quand Riot renvoie un nom technique que CommunityDragon range sous une autre variante.
+    """
+    name = api_name
+    for _ in range(5):
+        stripped = re.sub(r"^(TFT\d*|DA|Item|Artifact|Ornn|\d+)_", "", name, flags=re.IGNORECASE)
+        if stripped == name:
+            break
+        name = stripped
+    key = re.sub(r"[^a-z]", "", re.sub(r"\d+", "", name).lower())
+    return re.sub(r"(?<=.)item$", "", key)          # 'MosherEmblemItem' et 'Mosher_Emblem' : même objet
+
+
 def square_icon(champion: dict) -> str | None:
     """Icône carrée d'une unité : on préfère les fichiers *_square (sets Unreal Engine 18+)."""
     paths = [p for p in (champion.get("tileIcon"), champion.get("squareIcon"), champion.get("icon"))
@@ -88,13 +104,15 @@ class GameData:
         self.lang = lang
         self.units: dict[str, dict] = {}
         self.items: dict[str, dict] = {}
+        self.item_aliases: dict[str, dict] = {}
         self.traits: dict[str, dict] = {}
         self.companions: dict[str, str] = {}
         self.loaded_at = 0.0
         self.forced_at = 0.0
         self.explore = ExploreIcons(session)
 
-    async def fill_icons(self, units: list[str], items: list[str], set_number: int | None) -> None:
+    async def fill_icons(self, units: list[str], items: list[str], set_number: int | None,
+                         traits: list[str] = ()) -> None:
         """Complète les icônes manquantes (set tout juste sorti) depuis explore.communitydragon.org."""
         if not set_number:
             return
@@ -110,6 +128,12 @@ class GameData:
                 url = await self.explore.emblem_icon(api, set_number)
                 if url:
                     self.items[api] = {**entry, "icon": url}
+        for api in traits:
+            entry = self.trait(api)
+            if not entry["icon"]:
+                url = await self.explore.trait_icon(api, set_number)
+                if url:
+                    self.traits[api] = {**entry, "icon": url}
 
     def save_match(self, match: dict, keep: int = 30) -> None:
         """Garde une copie brute des derniers matchs dans data/matches (utile pour le diagnostic)."""
@@ -152,15 +176,15 @@ class GameData:
         if force:
             self.forced_at = time.time()
         # 1) données du jeu en ligne ; 2) PBE pour compléter ce que « latest » ne connaît pas encore
-        units, items, traits = {}, {}, {}
+        units, items, traits, aliases = {}, {}, {}, {}
         for base, filename in ((CDRAGON, f"cdragon_tft_{self.lang}.json"),
                                (CDRAGON_PBE, f"cdragon_tft_pbe_{self.lang}.json")):
             data = await self._cached_json(f"{base}/cdragon/tft/{self.lang}.json", filename, force)
             if data:
-                self._ingest(data, base, units, items, traits)
+                self._ingest(data, base, units, items, traits, aliases)
             del data
         if units or items or traits:
-            self.units, self.items, self.traits = units, items, traits
+            self.units, self.items, self.traits, self.item_aliases = units, items, traits, aliases
         comps = await self._cached_json(COMPANIONS_URL, "companions.json", force)
         if comps:
             self.companions = {c["contentId"]: plugin_asset_url(c.get("loadoutsIcon"))
@@ -170,13 +194,19 @@ class GameData:
                  len(self.units), len(self.items), len(self.traits), len(self.companions))
 
     @staticmethod
-    def _ingest(data: dict, base: str, units: dict, items: dict, traits: dict) -> None:
+    def _ingest(data: dict, base: str, units: dict, items: dict, traits: dict,
+                aliases: dict | None = None) -> None:
         """Ajoute les entrées absentes (la première source chargée reste prioritaire)."""
         for item in data.get("items", []):
             api = item.get("apiName")
             if api and api not in items:
                 items[api] = {"name": item.get("name") or fallback_name(api),
                               "icon": game_asset_url(item.get("icon"), base)}
+            if api and aliases is not None:
+                key, entry = item_key(api), items[api]
+                # une variante avec icône l'emporte sur une variante sans
+                if key and (key not in aliases or (entry["icon"] and not aliases[key]["icon"])):
+                    aliases[key] = entry
         for st in data.get("setData", []):
             for c in st.get("champions", []):
                 api = c.get("apiName")
@@ -193,7 +223,13 @@ class GameData:
         return self.units.get(api) or {"name": fallback_name(api), "icon": None}
 
     def item(self, api: str) -> dict:
-        return self.items.get(api) or {"name": fallback_name(api), "icon": None}
+        entry = self.items.get(api)
+        if entry and entry["icon"]:
+            return entry
+        alias = self.item_aliases.get(item_key(api))
+        if alias and alias["icon"]:
+            return alias
+        return entry or alias or {"name": fallback_name(api), "icon": None}
 
     def trait(self, api: str) -> dict:
         return self.traits.get(api) or {"name": fallback_name(api), "icon": None}
@@ -252,6 +288,24 @@ def hexagon_png(color: tuple[int, int, int], size: int = 96) -> bytes:
     d.polygon(inner, fill=color)
     out = io.BytesIO()
     img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def trait_emoji_png(icon_raw: bytes, color: tuple[int, int, int], size: int = 96) -> bytes:
+    """Logo de la synergie (sombre, comme en jeu) posé sur l'hexagone de la couleur du palier."""
+    base = Image.open(io.BytesIO(hexagon_png(color, size))).convert("RGBA")
+    icon = Image.open(io.BytesIO(icon_raw)).convert("RGBA")
+    bbox = icon.getchannel("A").getbbox()
+    if bbox:
+        icon = icon.crop(bbox)
+    box = int(size * 0.5)
+    ratio = box / max(icon.size)
+    icon = icon.resize((max(1, round(icon.width * ratio)), max(1, round(icon.height * ratio))), Image.LANCZOS)
+    dark = Image.new("RGBA", icon.size, (28, 24, 20, 255))
+    dark.putalpha(icon.getchannel("A"))
+    base.alpha_composite(dark, ((size - icon.width) // 2, (size - icon.height) // 2))
+    out = io.BytesIO()
+    base.save(out, format="PNG", optimize=True)
     return out.getvalue()
 
 
@@ -319,6 +373,23 @@ class EmojiManager:
             return ""
         t = tier.lower()
         return await self.from_url("rank", t, RANK_EMBLEM_URL.format(tier=t))
+
+    async def _download_raw(self, url: str) -> bytes:
+        async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            r.raise_for_status()
+            return await r.read()
+
+    async def trait_icon(self, api_name: str, style: str, url: str | None) -> str:
+        """Logo de la synergie sur l'hexagone du palier ; à défaut, l'hexagone seul."""
+        if url and style in TRAIT_COLORS:
+            name = emoji_name(f"t{style[0]}", api_name)
+            icon = await self._ensure(name, lambda: self._trait_png(url, TRAIT_COLORS[style]))
+            if icon:
+                return icon
+        return self.trait_style(style)
+
+    async def _trait_png(self, url: str, color: tuple[int, int, int]) -> bytes:
+        return trait_emoji_png(await self._download_raw(url), color)
 
     def trait_style(self, style: str) -> str:
         return self.cache.get(f"trait_{style}") or TRAIT_FALLBACK[style]

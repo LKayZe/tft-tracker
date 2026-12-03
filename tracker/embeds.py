@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 
 import discord
@@ -9,6 +10,9 @@ import discord
 from .assets import EmojiManager, GameData
 from .ranks import absolute_lp, average_rank, ordinal_fr, rank_label
 from .riot import PLATFORM_TO_REGION
+
+_MISSING_LOGGED: set[str] = set()     # objets sans icône déjà signalés dans les logs
+log = logging.getLogger("tft-tracker")
 
 STYLE_NAMES = {1: "bronze", 2: "silver", 3: "gold", 4: "prismatic"}
 GOLD, GREEN, RED, BLURPLE, GREY = 0xF1C40F, 0x2ECC71, 0xE74C3C, 0x5865F2, 0x95A5A6
@@ -60,6 +64,10 @@ async def unit_lines(units: list[dict], data: GameData, emojis: EmojiManager, wi
                 idata = data.item(it)
                 icon = await emojis.from_url("i", it, idata["icon"])
                 (icons if icon else missing).append(icon or idata["name"])
+                if not icon and it not in _MISSING_LOGGED:
+                    _MISSING_LOGGED.add(it)
+                    log.info("Objet sans icône : %s (%s, icône %s)", it, idata["name"],
+                             "introuvable" if not idata["icon"] else "non téléchargeable")
             if icons:
                 line += " " + " ".join(icons)
             if missing:
@@ -74,7 +82,10 @@ async def trait_line(traits: list[dict], data: GameData, emojis: EmojiManager) -
     parts = []
     for t in active:
         style = "unique" if int(t.get("tier_total") or 0) == 1 else STYLE_NAMES.get(int(t["style"]), "bronze")
-        parts.append(f"{emojis.trait_style(style)} {data.trait(t.get('name', '?'))['name']} ({t.get('num_units', 0)})")
+        api = t.get("name", "?")
+        info = data.trait(api)
+        icon = await emojis.trait_icon(api, style, info["icon"])
+        parts.append(f"{icon} {info['name']} ({t.get('num_units', 0)})")
     return ", ".join(parts) or "—"
 
 
@@ -97,7 +108,8 @@ async def result_embed(
     if hasattr(data, "fill_icons"):     # icônes d'un set que l'ancien export ne connaît pas encore
         units_api = [u.get("character_id", "") for u in me.get("units") or []]
         items_api = [i for u in me.get("units") or [] for i in u.get("itemNames") or []]
-        await data.fill_icons(units_api, items_api, info.get("tft_set_number"))
+        traits_api = [t.get("name", "") for t in me.get("traits") or [] if int(t.get("style") or 0) > 0]
+        await data.fill_icons(units_api, items_api, info.get("tft_set_number"), traits_api)
     name = display_name or f"{me.get('riotIdGameName', '?')}#{me.get('riotIdTagline', '?')}"
 
     stats = [f"⏱️ Durée : {fmt_duration(info.get('game_length', 0))}", f"Niveau {me.get('level', '?')}"]
