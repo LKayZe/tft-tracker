@@ -59,9 +59,10 @@ def pick_portrait(files: list[str]) -> str | None:
 
 
 # Set 19 : certaines synergies ont un nom interne différent du nom affiché, et leurs fichiers
-# (logo, emblème) portent le nom affiché. Vérifié : 'Mosher' est la synergie Slayer
-# (dossier traits/mosher/, mais t_traiticon_19_slayer.png et t_slayer19_emblem.png).
-TRAIT_FILE_ALIASES = {"mosher": "slayer"}
+# (logo, parfois l'emblème) portent le nom affiché. 'Mosher' est la synergie Slayer (dossier traits/mosher/,
+# mais t_traiticon_19_slayer.png et t_slayer19_emblem.png) ; 'DemonVision' est Rock (logo
+# t_traiticon_19_rock.png, augment « rock » dans traits/demonvision/, mais emblème t_demonvision19_emblem.png).
+TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock"}
 
 
 def emblem_file(api_name: str, files: list[str]) -> str | None:
@@ -71,17 +72,19 @@ def emblem_file(api_name: str, files: list[str]) -> str | None:
         return None
     trait = m.group(1).lower()
     trait_no_set = re.sub(r"\d+$", "", trait)
+    names = [(trait, trait_no_set)]
     alias = TRAIT_FILE_ALIASES.get(_norm(trait_no_set))
-    if alias:                                           # 'mosher19' -> 'slayer19'
-        trait = alias + trait[len(trait_no_set):]
-        trait_no_set = alias
-    for candidate in (f"t_{trait}_emblem.png", f"t_{trait_no_set}_emblem.png"):
-        if candidate in files:
-            return candidate
-    wanted = _norm(trait_no_set) + "emblem"           # rapprochement souple, chiffres et séparateurs ignorés
-    for f in files:
-        if f.endswith(".png") and _norm(re.sub(r"^t_|\.png$", "", f)) == wanted:
-            return f
+    if alias:                                           # l'emblème peut porter l'un ou l'autre nom
+        names.append((alias + trait[len(trait_no_set):], alias))
+    for t, t_no_set in names:
+        for candidate in (f"t_{t}_emblem.png", f"t_{t_no_set}_emblem.png"):
+            if candidate in files:
+                return candidate
+    for _, t_no_set in names:
+        wanted = _norm(t_no_set) + "emblem"           # rapprochement souple, chiffres et séparateurs ignorés
+        for f in files:
+            if f.endswith(".png") and _norm(re.sub(r"^t_|\.png$", "", f)) == wanted:
+                return f
     return None
 
 

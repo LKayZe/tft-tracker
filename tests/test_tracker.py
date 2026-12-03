@@ -911,3 +911,15 @@ def test_set19_mosher_is_slayer():
     assert trait_file("DA_Mosher19", iconmask) == "t_traiticon_19_slayer.png"
     iconitem = ["t_slayer19_emblem.png", "t_pentakill_emblem.png", "t_superstar_emblem.png"]
     assert emblem_file("DA_Mosher19_Emblem", iconitem) == "t_slayer19_emblem.png"
+
+
+def test_set19_demonvision_is_rock():
+    """Demon Vision s'affiche Rock en jeu : logo « rock », mais emblème encore nommé « demonvision »."""
+    from tracker.assets import fallback_name
+    from tracker.explore import emblem_file, trait_file
+    assert fallback_name("DA_DemonVision19") == "Rock"
+    assert fallback_name("DA_DemonVision19_Emblem") == "Emblème Rock"
+    assert trait_file("DA_DemonVision19", ["t_traiticon_19_rnb.png", "t_traiticon_19_rock.png"]) == "t_traiticon_19_rock.png"
+    iconitem = ["t_demonvision19_emblem.png", "t_slayer19_emblem.png"]
+    assert emblem_file("DA_DemonVision19_Emblem", iconitem) == "t_demonvision19_emblem.png"
+    assert emblem_file("DA_Mosher19_Emblem", iconitem) == "t_slayer19_emblem.png"
