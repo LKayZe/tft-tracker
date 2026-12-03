@@ -88,7 +88,7 @@ TRAIT_NAMES = {
     "jazz": "Jazz", "kda": "K/DA", "pentakill": "Pentakill", "rnb": "R&B", "truedamage": "True Damage",
     "eightbit": "8-Bit", "8bit": "8-Bit", "beatmaster": "Beat Master", "boyband": "Boy Band",
     "composer": "Composer", "country": "Country", "disco": "Disco", "emo": "Emo", "freestyle": "Freestyle",
-    "goth": "Goth", "hypeman": "Hype Man", "indie": "Indie", "mariachi": "Mariachi",
+    "goth": "Goth", "hypeman": "Hype Man", "indie": "Indie", "risingstar": "Rising Star", "superstar": "Superstar", "mariachi": "Mariachi",
     "melodicheart": "Melodic Heart", "onemonsterband": "One Monster Band", "producer": "Producer",
     "recordmogul": "Record Mogul", "synthwave": "Synthwave", "tango": "Tango", "windblessed": "Windblessed",
     # Set 19 : classes
@@ -117,22 +117,27 @@ def trait_name(api_name: str) -> str:
     """Nom en jeu (anglais) d'une synergie à partir de son nom technique.
 
     'DA_Mosher19' -> 'Slayer'   'DA_KDA19' -> 'K/DA'   'DA_TwistedFate19_UniqueTrait' -> 'Tango'
+    'DA_Seraphine19_SuperstarTrait' -> 'Superstar' (Seraphine : Indie, puis Rising Star, puis Superstar)
     Inconnue : nom technique rendu lisible ('TFT16_Bastion' -> 'Bastion').
     """
     name = re.sub(r"^(TFT\d*|DA)_", "", api_name)
     name = re.sub(r"^\d+_", "", name)
-    unique = re.search(r"_?(Unique|RisingStar)Trait\d*", name)
-    base = re.sub(r"_?(Unique|RisingStar)Trait\d*", "", name)
+    suffix = re.search(r"_?([A-Za-z]*)Trait\d*$", name)
+    base = name[: suffix.start()] if suffix else name
     base = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", base)
     key = _trait_key(base)
-    if unique and key in UNIQUE_TRAIT_NAMES:
-        return UNIQUE_TRAIT_NAMES[key]
+    if suffix:
+        stage = _trait_key(suffix.group(1))
+        if stage in TRAIT_NAMES:                       # 'SuperstarTrait' -> 'Superstar'
+            return TRAIT_NAMES[stage]
+        if key in UNIQUE_TRAIT_NAMES:                  # 'UniqueTrait' : synergie du champion
+            return UNIQUE_TRAIT_NAMES[key]
     if key in TRAIT_NAMES:
         return TRAIT_NAMES[key]
     for part in base.split("_"):                       # 'Seraphine_Indie' -> 'Indie'
         if _trait_key(part) in TRAIT_NAMES:
             return TRAIT_NAMES[_trait_key(part)]
-    if not unique and key in UNIQUE_TRAIT_NAMES:
+    if key in UNIQUE_TRAIT_NAMES:
         return UNIQUE_TRAIT_NAMES[key]
     return fallback_name(api_name)
 
@@ -202,7 +207,7 @@ class GameData:
         for api in traits:
             entry = self.trait(api)
             if not entry["icon"]:
-                url = await self.explore.trait_icon(api, set_number)
+                url = await self.explore.trait_icon(api, set_number, entry["name"])
                 if url:
                     self.traits[api] = {**entry, "icon": url}
 

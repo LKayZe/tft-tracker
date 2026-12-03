@@ -953,7 +953,9 @@ def test_trait_names_in_english_like_in_game():
         "DA_KDA19": "K/DA", "DA_RnB19": "R&B", "DA_TrueDamage19": "True Damage", "DA_IonicSpark19": "Ionic Spark",
         "DA_IllBeats19": "Illbeats", "DA_HypeMan19": "Hype Man", "DA_SwiftStriker19": "Swiftstriker",
         "DA_Frontman19": "Frontman", "DA_19_Arcanist": "Arcanist", "DA_OneMonsterBand19": "One Monster Band",
-        "DA_TwistedFate19_UniqueTrait": "Tango", "DA_Seraphine19_RisingStarTrait": "Indie",
+        "DA_TwistedFate19_UniqueTrait": "Tango", "DA_Seraphine19_RisingStarTrait": "Rising Star",
+        "DA_Seraphine19_SuperstarTrait": "Superstar", "DA_Seraphine19_IndieTrait": "Indie",
+        "DA_Teemo19_UniqueTrait": "Hype Man", "DA_Garen19_UniqueTrait": "Synthwave",
         "DA_MissFortune19_UniqueTrait": "8-Bit", "TFT16_Bastion": "Bastion",
     }
     for api, expected in cases.items():
@@ -967,3 +969,14 @@ def test_gamedata_trait_uses_english_name_even_with_french_data():
     data.trait_names_en = {"TFT16_Bastion": "Bastion"}
     assert data.trait("TFT16_Bastion") == {"name": "Bastion", "icon": "https://x/b.png"}
     assert data.trait("DA_Mosher19") == {"name": "Slayer", "icon": None}
+
+
+def test_unique_trait_logo_found_by_in_game_name():
+    from tracker.explore import trait_file
+    files = ["t_traiticon_19_hypeman.png", "t_traiticon_19_hyperpop.png", "t_traiticon_19_superstar.png",
+             "t_traiticon_19_synchmancer.png", "t_traiticon_19_indie.png"]
+    assert trait_file("DA_Teemo19_UniqueTrait", files) is None
+    assert trait_file("DA_Teemo19_UniqueTrait", files, "Hype Man") == "t_traiticon_19_hypeman.png"
+    assert trait_file("DA_Seraphine19_SuperstarTrait", files, "Superstar") == "t_traiticon_19_superstar.png"
+    assert trait_file("DA_Garen19_UniqueTrait", files, "Synthwave") == "t_traiticon_19_synchmancer.png"
+    assert trait_file("DA_TwistedFate19_UniqueTrait", files, "Tango") is None

@@ -65,7 +65,9 @@ def pick_portrait(files: list[str]) -> str | None:
 # 'Glitterbomb' est Hyperpop (logo t_traiticon_19_hyperpop.png et emblème t_hyperpop19_emblem.png) ;
 # 'Oceansong' est Beach Pop (emblème encore nommé t_oceansong19_emblem.png, logo pas encore publié).
 # 'Virtuosos' s'affiche Classical mais son logo s'appelle t_traiticon_19_virtuoso.png : pas d'alias de fichier.
-TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock", "glitterbomb": "hyperpop", "oceansong": "beachpop"}
+# 'Synthwave' (Garen) : seul logo sans synergie connue, t_traiticon_19_synchmancer.png (déduction).
+TRAIT_FILE_ALIASES = {"mosher": "slayer", "demonvision": "rock", "glitterbomb": "hyperpop", "oceansong": "beachpop",
+                      "synthwave": "synchmancer"}
 
 
 def emblem_file(api_name: str, files: list[str]) -> str | None:
@@ -112,21 +114,28 @@ def _icon_stem(filename: str) -> str:
     return _norm(stem)
 
 
-def trait_file(api_name: str, files: list[str]) -> str | None:
+def trait_file(api_name: str, files: list[str], display_name: str | None = None) -> str | None:
     """Icône de synergie dans un listing (hors emblèmes).
 
     Set 19 : '_traiticons/iconmask/t_traiticon_19_pentakill.png', ou 't_arcanist19.png' à la racine.
+    display_name (nom en jeu) sert aux synergies propres à un champion : 'DA_Teemo19_UniqueTrait' est
+    'Hype Man', dont le logo est t_traiticon_19_hypeman.png.
     """
     key = trait_key(api_name)
+    keys = [key]
+    if display_name:
+        shown = _norm(display_name)
+        keys.append(TRAIT_FILE_ALIASES.get(shown, shown))
+    pngs = [f for f in files if f.endswith(".png") and "emblem" not in f.lower()]
+    for k in keys:
+        for f in pngs:
+            if len(k) >= 3 and _icon_stem(f) == k:
+                return f
     if len(key) < 3:
         return None
     close = None
-    for f in files:
-        if not f.endswith(".png") or "emblem" in f.lower():
-            continue
+    for f in pngs:
         stem = _icon_stem(f)
-        if stem == key:
-            return f
         # 'virtuoso' pour 'Virtuosos', 'mosher_trait' pour 'Mosher' : petites différences tolérées
         if close is None and len(stem) >= 4 and (stem.startswith(key) or key.startswith(stem)) \
                 and abs(len(stem) - len(key)) <= 6:
@@ -220,19 +229,19 @@ class ExploreIcons:
 
         return await self._resolve(f"emblem:{set_number}:{api_name}", finder)
 
-    async def trait_icon(self, api_name: str, set_number: int) -> str | None:
+    async def trait_icon(self, api_name: str, set_number: int, display_name: str | None = None) -> str | None:
         """Logo de synergie : dossier _traiticons/ puis ses sous-dossiers (hors iconitem, réservé aux emblèmes)."""
         root = f"tft/plugins/gamefeatures/set_{set_number}/content/traits/_traiticons/"
 
         async def finder(channel: str) -> str | None:
             entries = await self._list(channel, root)
-            f = trait_file(api_name, entries)
+            f = trait_file(api_name, entries, display_name)
             if f:
                 return f"{EXPLORE}/tft/{channel}/{root}{f}"
             subs = [e for e in entries if "." not in e and e.lower() != "iconitem"]
             subs.sort(key=lambda e: e.lower() != "iconmask")         # set 19 : logos dans iconmask/
             for sub in subs[:6]:
-                f = trait_file(api_name, await self._list(channel, f"{root}{sub}/"))
+                f = trait_file(api_name, await self._list(channel, f"{root}{sub}/"), display_name)
                 if f:
                     return f"{EXPLORE}/tft/{channel}/{root}{sub}/{f}"
             return None
