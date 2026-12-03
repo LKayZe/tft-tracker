@@ -28,6 +28,7 @@ class Config:
     key_alert_guild_id: int | None
     key_alert_user_id: int | None
     env_path: str
+    recap_tz: str = "Europe/Paris"
 
     @classmethod
     def load(cls) -> "Config":
@@ -55,4 +56,6 @@ class Config:
             key_alert_guild_id=_int("KEY_ALERT_GUILD_ID", 1187178196219723907) or None,
             key_alert_user_id=_int("KEY_ALERT_USER_ID", 386870742811410434) or None,
             env_path=os.path.abspath(os.getenv("ENV_FILE", ".env")),
+            # Fuseau du récap quotidien posté à minuit
+            recap_tz=os.getenv("RECAP_TZ", "").strip() or "Europe/Paris",
         )

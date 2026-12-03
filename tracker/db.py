@@ -211,6 +211,23 @@ class Database:
             (match_id, puuid, placement, delta, played_at, json.dumps(before), json.dumps(after), note),
         )
 
+    def has_pending(self) -> bool:
+        return self._exec("SELECT 1 FROM pending LIMIT 1").fetchone() is not None
+
+    def guilds_with_channel(self) -> list[int]:
+        rows = self._exec("SELECT guild_id FROM guilds WHERE channel_id IS NOT NULL").fetchall()
+        return [r["guild_id"] for r in rows]
+
+    def guild_results_between(self, guild_id: int, start: float, end: float) -> list[sqlite3.Row]:
+        """Parties des joueurs suivis par ce serveur terminées entre start (inclus) et end (exclu)."""
+        return self._exec(
+            "SELECT p.*, r.match_id, r.placement, r.lp_delta, r.played_at FROM results r "
+            "JOIN tracked t ON t.puuid = r.puuid AND t.guild_id = ? "
+            "JOIN players p ON p.puuid = r.puuid "
+            "WHERE r.played_at >= ? AND r.played_at < ? ORDER BY r.played_at",
+            (guild_id, start, end),
+        ).fetchall()
+
     def get_result(self, match_id: str, puuid: str) -> sqlite3.Row | None:
         return self._exec(
             "SELECT * FROM results WHERE match_id = ? AND puuid = ?", (match_id, puuid)

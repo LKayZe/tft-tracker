@@ -14,6 +14,7 @@ from tracker.config import Config
 from tracker.db import Database
 from tracker.keywatch import KeyWatch
 from tracker.poller import Poller
+from tracker.recap import DailyRecap
 from tracker.riot import RiotClient
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
@@ -62,6 +63,7 @@ class TrackerBot(discord.Client):
         self.poller = Poller(self, self.db, self.riot, self.data, self.emoji_mgr, self.config.history_every)
         self.keywatch = KeyWatch(self, self.db, self.riot, self.config.env_path,
                                  self.config.key_alert_guild_id, self.config.key_alert_user_id)
+        self.recap = DailyRecap(self, self.db, self.emoji_mgr, self.config.recap_tz)
         self.poll_task = asyncio.create_task(self._poll_loop())
 
     async def _poll_loop(self) -> None:
@@ -77,6 +79,10 @@ class TrackerBot(discord.Client):
                 await self.keywatch.check()
             except Exception:  # noqa: BLE001
                 log.exception("Erreur dans la surveillance de la clé Riot")
+            try:
+                await self.recap.check()
+            except Exception:  # noqa: BLE001
+                log.exception("Erreur dans le récap quotidien")
             await asyncio.sleep(self.config.poll_seconds)
 
     async def on_ready(self) -> None:
