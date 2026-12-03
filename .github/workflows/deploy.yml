@@ -43,7 +43,7 @@ jobs:
 
       - name: Lancer le déploiement Coolify
         run: |
-          curl --fail-with-body -sS --max-time 30 \
+          curl --fail-with-body -sS --max-time 30 -X POST \
             -H "Authorization: Bearer $COOLIFY_TOKEN" \
             "$COOLIFY_URL/api/v1/deploy?uuid=$APP_UUID&force=false"
           echo
