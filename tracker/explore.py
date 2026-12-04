@@ -171,6 +171,24 @@ def item_folder(api_name: str, folders: list[str]) -> str | None:
     return None
 
 
+RAW = "https://raw.communitydragon.org"
+# Objets donnés par des augments (Zeke's Herald, Randuin's Omen…) : ni dans item_shared/ ni (toujours)
+# dans les données du jeu, mais leur icône est là, ex. 'randuinsomen_xl.png'.
+RAW_ITEM_DIR = "game/assets/maps/particles/tft/item_icons/standard/"
+
+
+def raw_item_file(api_name: str, files: list[str]) -> str | None:
+    """'TFT_Item_RanduinsOmen' -> 'randuinsomen_xl.png', 'TFT_Item_ZekesHerald' -> 'zekes_herald.png'."""
+    key = item_lookup_key(api_name)
+    if len(key) < 3:
+        return None
+    for f in files:
+        low = f.lower()
+        if low.endswith(".png") and _norm(re.sub(r"_(xl|l|m|s|sm|small|large)$", "", low[:-4])) == key:
+            return f
+    return None
+
+
 class ExploreIcons:
     def __init__(self, session: aiohttp.ClientSession):
         self.session = session
@@ -190,6 +208,24 @@ class ExploreIcons:
                     names = [e["name"] for e in await r.json(content_type=None) if e.get("name")]
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             log.debug("Listing explore %s : %s", key, exc)
+        self.listings[key] = (time.time(), names)
+        return names
+
+    async def _raw_list(self, channel: str, path: str) -> list[str]:
+        """Fichiers .png d'un dossier de raw.communitydragon.org (page HTML de listing)."""
+        key = f"raw:{channel}/{path}"
+        cached = self.listings.get(key)
+        if cached and time.time() - cached[0] < LISTING_TTL:
+            return cached[1]
+        names: list[str] = []
+        try:
+            async with self.session.get(f"{RAW}/{channel}/{path}", headers=HEADERS,
+                                        timeout=aiohttp.ClientTimeout(total=20)) as r:
+                if r.status == 200:
+                    html = await r.text()
+                    names = sorted(set(re.findall(r'href="(?:[^"]*/)?([^"/?#]+\.png)"', html, re.IGNORECASE)))
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            log.debug("Listing raw %s : %s", key, exc)
         self.listings[key] = (time.time(), names)
         return names
 
@@ -249,12 +285,14 @@ class ExploreIcons:
         return await self._resolve(f"trait:{set_number}:{api_name}", finder)
 
     async def item_icon(self, api_name: str) -> str | None:
-        """Icône d'objet (objets d'Ornn, composants…) : item_shared/content/item/<objet>/t_<objet>.png."""
+        """Icône d'objet (objets d'Ornn, composants…) : item_shared/content/item/<objet>/t_<objet>.png,
+        sinon les icônes d'objets d'augments (raw : item_icons/standard/)."""
 
         async def finder(channel: str) -> str | None:
             folder = item_folder(api_name, await self._list(channel, ITEM_ROOT))
             if not folder:
-                return None
+                f = raw_item_file(api_name, await self._raw_list(channel, RAW_ITEM_DIR))
+                return f"{RAW}/{channel}/{RAW_ITEM_DIR}{f}" if f else None
             pngs = [f for f in await self._list(channel, f"{ITEM_ROOT}{folder}/") if f.endswith(".png")]
             best = f"t_{folder}.png" if f"t_{folder}.png" in pngs else (pngs[0] if pngs else None)
             return f"{EXPLORE}/tft/{channel}/{ITEM_ROOT}{folder}/{best}" if best else None

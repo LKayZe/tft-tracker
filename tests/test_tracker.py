@@ -890,7 +890,11 @@ def test_explore_icons_resolve_urls(monkeypatch):
     async def fake_list(self, channel, path):
         return listings.get(path, []) if channel == "pbe" else []      # set 19 : seulement sur le PBE
 
+    async def no_raw(self, channel, path):
+        return []
+
     monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    monkeypatch.setattr(explore.ExploreIcons, "_raw_list", no_raw)
     ex = explore.ExploreIcons(None)
     base = "https://explore.communitydragon.org/tft/pbe/"
     assert asyncio.run(ex.trait_icon("DA_Pentakill19", 19)) == \
@@ -980,3 +984,43 @@ def test_unique_trait_logo_found_by_in_game_name():
     assert trait_file("DA_Seraphine19_SuperstarTrait", files, "Superstar") == "t_traiticon_19_superstar.png"
     assert trait_file("DA_Garen19_UniqueTrait", files, "Synthwave") == "t_traiticon_19_synchmancer.png"
     assert trait_file("DA_TwistedFate19_UniqueTrait", files, "Tango") is None
+
+
+def test_augment_item_icon_from_raw_item_icons(monkeypatch):
+    """Randuin's Omen (objet d'augment) : icône dans item_icons/standard/ de raw.communitydragon.org."""
+    from tracker import explore
+    files = ["randuinsomen_xl.png", "zekes_herald.png", "warmogs_xl.png"]
+    assert explore.raw_item_file("TFT_Item_RanduinsOmen", files) == "randuinsomen_xl.png"
+    assert explore.raw_item_file("DA_RanduinsOmen19", files) == "randuinsomen_xl.png"
+    assert explore.raw_item_file("TFT19_Item_ZekesHerald", files) == "zekes_herald.png"
+    assert explore.raw_item_file("TFT_Item_Inconnu", files) is None
+
+    async def fake_list(self, channel, path):
+        return ["infinityedge"] if path == explore.ITEM_ROOT else []
+
+    async def fake_raw(self, channel, path):
+        return files if channel == "latest" and path == explore.RAW_ITEM_DIR else []
+
+    monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    monkeypatch.setattr(explore.ExploreIcons, "_raw_list", fake_raw)
+    ex = explore.ExploreIcons(None)
+    assert asyncio.run(ex.item_icon("TFT_Item_RanduinsOmen")) == \
+        "https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/standard/randuinsomen_xl.png"
+
+
+def test_raw_listing_parses_html(monkeypatch):
+    from tracker import explore
+    html = ('<a href="../">../</a><a href="randuinsomen_xl.png">randuinsomen_xl.png</a>'
+            '<a href="https://raw.communitydragon.org/latest/x/zekes_herald.png">zekes_herald.png</a>')
+
+    class Resp:
+        status = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def text(self): return html
+
+    class Session:
+        def get(self, url, **kw): return Resp()
+
+    ex = explore.ExploreIcons(Session())
+    assert asyncio.run(ex._raw_list("latest", explore.RAW_ITEM_DIR)) == ["randuinsomen_xl.png", "zekes_herald.png"]
