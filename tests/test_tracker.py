@@ -1127,3 +1127,40 @@ def test_lobby_renderer_downloads_once_and_caches(tmp_path):
     (saved / "EUW1_1.json").write_text('{"metadata": {"match_id": "EUW1_1"}}')
     assert lobby.load_saved_match(str(tmp_path), "EUW1_1") == {"metadata": {"match_id": "EUW1_1"}}
     assert lobby.load_saved_match(str(tmp_path), "../secret") is None
+
+
+def test_lobby_ranks_text_emblem_and_cache():
+    import io as _io
+    from PIL import Image
+    from tracker import lobby
+    from tracker.riot import RiotError
+    assert lobby.rank_text({"tier": "SILVER", "rank": "I", "leaguePoints": 65}) == "Argent I · 65 LP"
+    assert lobby.rank_text({"tier": "GRANDMASTER", "rank": "I", "leaguePoints": 412}) == "Grand Maître · 412 LP"
+    assert lobby.rank_text(None) == "Non classé"
+    assert lobby.emblem_url({"tier": "SILVER"}).endswith("/emblem-silver.png") and lobby.emblem_url(None) is None
+
+    calls = []
+
+    class Riot:
+        async def ranked_entry(self, puuid, platform):
+            calls.append((puuid, platform))
+            if puuid == "p8":
+                raise RiotError(429, "/tft/league")
+            return None if puuid == "p7" else {"tier": "SILVER", "rank": "I", "leaguePoints": 65}
+
+    r = lobby.LobbyRenderer(None, _LobbyData())
+    match = _lobby_match(0)
+    ranks = asyncio.run(r.fetch_ranks(Riot(), match, "euw1"))
+    assert len(calls) == 8 and calls[0][1] == "euw1"
+    assert ranks["p1"]["tier"] == "SILVER" and ranks["p7"] is None and "p8" not in ranks
+    asyncio.run(r.fetch_ranks(Riot(), match, "euw1"))
+    assert len(calls) == 9                    # seuls les rangs en échec sont redemandés
+    assert asyncio.run(r.fetch_ranks(Riot(), match, None)) is None
+
+    emblem = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    emblem.paste((90, 140, 250, 255), (30, 30, 70, 70))
+    images = {lobby.emblem_url({"tier": "SILVER"}): emblem}
+    png = lobby.render_lobby(match, _LobbyData(), images, ranks=ranks)
+    img = Image.open(_io.BytesIO(png)).convert("RGB")
+    y1 = lobby.PAD + lobby.HEADER_H
+    assert img.getpixel((lobby.PAD + 60 - 2 + lobby.EMBLEM // 2, y1 + 42 - 3 + lobby.EMBLEM // 2)) == (90, 140, 250)
