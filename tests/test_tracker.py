@@ -1164,3 +1164,26 @@ def test_lobby_ranks_text_emblem_and_cache():
     img = Image.open(_io.BytesIO(png)).convert("RGB")
     y1 = lobby.PAD + lobby.HEADER_H
     assert img.getpixel((lobby.PAD + 60 - 2 + lobby.EMBLEM // 2, y1 + 42 - 3 + lobby.EMBLEM // 2)) == (90, 140, 250)
+
+
+def test_placeholder_emblem_name_and_icon_are_replaced():
+    """« Emblem CHANGEME » (nom provisoire de Riot) : nom de secours + icône cherchée dans les emblèmes."""
+    from tracker.assets import GameData, fallback_name, is_placeholder
+    assert is_placeholder("Emblem CHANGEME") and is_placeholder("") and is_placeholder(None)
+    assert is_placeholder("TFT19_Item_ProdigyEmblemItem") and not is_placeholder("Emblème Prodigy")
+    assert fallback_name("TFT19_Item_ProdigyEmblemItem") == "Emblème Prodigy"
+    assert fallback_name("DA_Prodigy19_Emblem") == "Emblème Prodigy"
+    assert fallback_name("DA_Mosher19_Emblem") == "Emblème Slayer"
+    assert fallback_name("TFT_Item_InfinityEdge") == "Infinity Edge"
+    data = {"items": [{"apiName": "TFT19_Item_ProdigyEmblemItem", "name": "Emblem CHANGEME",
+                       "icon": "ASSETS/Maps/TFT/Icons/Items/Placeholder.tex"}], "setData": []}
+    units, items, traits = {}, {}, {}
+    GameData._ingest(data, "https://x", units, items, traits, {})
+    assert items["TFT19_Item_ProdigyEmblemItem"] == {"name": "Emblème Prodigy", "icon": None}
+
+
+def test_emblem_file_for_set19_item_api_names():
+    from tracker.explore import emblem_file
+    files = ["t_prodigy19_emblem.png", "t_pentakill_emblem.png", "t_slayer19_emblem.png"]
+    assert emblem_file("TFT19_Item_ProdigyEmblemItem", files) == "t_prodigy19_emblem.png"
+    assert emblem_file("DA_Prodigy19_Emblem", files) == "t_prodigy19_emblem.png"

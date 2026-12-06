@@ -53,6 +53,15 @@ SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSa
                  "Virtuosos": "Classical", "Oceansong": "Beach Pop"}
 
 
+# Noms provisoires laissés par Riot dans les données d'un set tout neuf (« Emblem CHANGEME »…) : l'entrée
+# entière (nom et icône) est alors ignorée au profit du nom de secours et de l'icône trouvée ailleurs.
+PLACEHOLDER_RE = re.compile(r"changeme|placeholder|^\s*$|^tft\d*_", re.IGNORECASE)
+
+
+def is_placeholder(name: str | None) -> bool:
+    return not name or bool(PLACEHOLDER_RE.search(name))
+
+
 def fallback_name(api_name: str) -> str:
     """Nom lisible à partir d'un nom technique, quand CommunityDragon ne le connaît pas encore.
 
@@ -65,6 +74,9 @@ def fallback_name(api_name: str) -> str:
     name = re.sub(r"_?(Unique|RisingStar)Trait\d*", "", name)        # traits propres à une unité
     name = re.sub(r"^Component_", "", name)                          # composants d'objets
     name = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", name)          # Galio19 -> Galio
+    emblem = re.match(r"^(.+?)_?Emblem(Item)?$", name)
+    if emblem:                                                       # nom de la synergie comme en jeu
+        return "Emblème " + trait_name(emblem.group(1))
     words = []
     for part in filter(None, name.split("_")):
         words.append(SPECIAL_NAMES.get(part) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", part))
@@ -287,8 +299,9 @@ class GameData:
         for item in data.get("items", []):
             api = item.get("apiName")
             if api and api not in items:
-                items[api] = {"name": item.get("name") or fallback_name(api),
-                              "icon": game_asset_url(item.get("icon"), base)}
+                placeholder = is_placeholder(item.get("name"))
+                items[api] = {"name": fallback_name(api) if placeholder else item["name"],
+                              "icon": None if placeholder else game_asset_url(item.get("icon"), base)}
             if api and aliases is not None:
                 key, entry = item_key(api), items[api]
                 # une variante avec icône l'emporte sur une variante sans
@@ -298,7 +311,7 @@ class GameData:
             for c in st.get("champions", []):
                 api = c.get("apiName")
                 if api and (api not in units or not units[api]["icon"]):
-                    units[api] = {"name": c.get("name") or fallback_name(api),
+                    units[api] = {"name": fallback_name(api) if is_placeholder(c.get("name")) else c["name"],
                                   "icon": game_asset_url(square_icon(c), base)}
             for t in st.get("traits", []):
                 api = t.get("apiName")
