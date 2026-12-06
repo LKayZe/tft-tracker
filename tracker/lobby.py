@@ -9,10 +9,14 @@ import os
 import re
 from collections import OrderedDict
 
+import time
+
 import aiohttp
 import discord
 from PIL import Image, ImageDraw, ImageFont
 
+from .assets import RANK_EMBLEM_URL
+from .ranks import rank_label
 from .riot import PLATFORM_TO_REGION, RiotError
 
 log = logging.getLogger(__name__)
@@ -26,11 +30,13 @@ PAD = 16
 HEADER_H = 52
 ROW_H = 112
 ROW_GAP = 6
-LEFT_W = 270
+LEFT_W = 295
 PORTRAIT = 56
 CELL_W = 64
 ITEM = 19
 STAR = 8
+EMBLEM = 22
+RANK_TTL = 600          # rang d'un joueur gardé 10 min (évite de redemander les 8 rangs à chaque clic)
 
 BG = (30, 31, 34)
 ROW_BG = (43, 45, 49)
@@ -117,8 +123,21 @@ def draw_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, color) 
     draw.polygon(pts, fill=color, outline=(20, 20, 20))
 
 
-def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set[str] = frozenset()) -> bytes:
-    """Dessine le lobby. `images` : URL -> image déjà téléchargée (les absentes sont des cases vides)."""
+def rank_text(entry: dict | None) -> str:
+    """'Argent I · 65 LP', 'Maître · 120 LP', 'Non classé'."""
+    if not entry or not entry.get("tier"):
+        return "Non classé"
+    return f"{rank_label(entry['tier'], entry.get('rank'), with_lp=False)} · {entry.get('leaguePoints', 0)} LP"
+
+
+def emblem_url(entry: dict | None) -> str | None:
+    return RANK_EMBLEM_URL.format(tier=entry["tier"].lower()) if entry and entry.get("tier") else None
+
+
+def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set[str] = frozenset(),
+                 ranks: dict[str, dict | None] | None = None) -> bytes:
+    """Dessine le lobby. `images` : URL -> image déjà téléchargée (les absentes sont des cases vides).
+    `ranks` : puuid -> entrée de classement (rang actuel) ; absent = ligne de rang omise."""
     info = match["info"]
     players = sorted(info["participants"], key=lambda p: int(p.get("placement") or 8))
     max_units = max([len(p.get("units") or []) for p in players] + [6])
@@ -127,6 +146,7 @@ def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set
     img = Image.new("RGBA", (width, height), BG)
     d = ImageDraw.Draw(img)
     f_title, f_name, f_small, f_place = font(22), font(19), font(14, bold=False), font(20)
+    f_rank = font(15)
 
     mid = match.get("metadata", {}).get("match_id", "?")
     secs = int(info.get("game_length") or 0)
@@ -150,11 +170,21 @@ def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set
         # Pseudo, niveau, synergies principales
         tx, text_w = PAD + 60, LEFT_W - 70
         name = f"{p.get('riotIdGameName') or '?'}#{p.get('riotIdTagline') or '?'}"
-        d.text((tx, y + 18), fit_text(d, name, f_name, text_w), font=f_name, fill=TEXT)
-        d.text((tx, y + 46), f"Niveau {p.get('level', '?')}", font=f_small, fill=MUTED)
+        d.text((tx, y + 14), fit_text(d, name, f_name, text_w), font=f_name, fill=TEXT)
+        line_y = y + 42
+        if ranks is not None:
+            entry = ranks.get(p.get("puuid"))
+            rx = tx
+            emblem = images.get(emblem_url(entry) or "")
+            if emblem is not None:
+                img.alpha_composite(fit_icon(emblem, EMBLEM), (tx - 2, line_y - 3))
+                rx += EMBLEM + 2
+            d.text((rx, line_y), fit_text(d, rank_text(entry), f_rank, text_w - (rx - tx)), font=f_rank,
+                   fill=TEXT if entry and entry.get("tier") else MUTED)
+            line_y += 26
         traits = top_traits(p.get("traits") or [], data)
-        if traits:
-            d.text((tx, y + 68), fit_text(d, " · ".join(traits), f_small, text_w), font=f_small, fill=MUTED)
+        details = " · ".join([f"Niv. {p.get('level', '?')}"] + traits)
+        d.text((tx, line_y), fit_text(d, details, f_small, text_w), font=f_small, fill=MUTED)
 
         # Champions
         x = PAD + LEFT_W
@@ -208,6 +238,7 @@ class LobbyRenderer:
         self.data = data
         self.images: OrderedDict[str, Image.Image] = OrderedDict()
         self.renders: OrderedDict[str, bytes] = OrderedDict()
+        self.ranks: dict[str, tuple[float, dict | None]] = {}
         self.sem = asyncio.Semaphore(8)
 
     async def _fetch(self, url: str) -> None:
@@ -226,8 +257,32 @@ class LobbyRenderer:
         while len(self.images) > self.MAX_IMAGES:
             self.images.popitem(last=False)
 
-    async def render(self, match: dict, tracked: set[str]) -> bytes:
-        key = f"{match.get('metadata', {}).get('match_id')}:{','.join(sorted(tracked))}"
+    async def fetch_ranks(self, riot, match: dict, platform: str | None) -> dict[str, dict | None] | None:
+        """Rang actuel des 8 joueurs (en parallèle, gardé 10 min). None si aucun n'a pu être lu."""
+        if not platform:
+            return None
+        now = time.time()
+
+        async def one(puuid: str) -> None:
+            cached = self.ranks.get(puuid)
+            if cached and now - cached[0] < RANK_TTL:
+                return
+            try:
+                self.ranks[puuid] = (now, await riot.ranked_entry(puuid, platform))
+            except RiotError as exc:
+                log.info("Rang lobby %s… : %s", puuid[:8], exc)
+
+        puuids = [p["puuid"] for p in match["info"]["participants"] if p.get("puuid")]
+        await asyncio.gather(*(one(pu) for pu in puuids))
+        if len(self.ranks) > 2000:
+            self.ranks = {k: v for k, v in self.ranks.items() if now - v[0] < RANK_TTL}
+        found = {pu: self.ranks[pu][1] for pu in puuids if pu in self.ranks}
+        return found or None
+
+    async def render(self, match: dict, tracked: set[str], ranks: dict[str, dict | None] | None = None) -> bytes:
+        rank_key = "" if ranks is None else ",".join(
+            f"{(e or {}).get('tier')}{(e or {}).get('rank')}{(e or {}).get('leaguePoints')}" for _, e in sorted(ranks.items()))
+        key = f"{match.get('metadata', {}).get('match_id')}:{','.join(sorted(tracked))}:{rank_key}"
         if key in self.renders:
             return self.renders[key]
         info = match["info"]
@@ -236,8 +291,9 @@ class LobbyRenderer:
             items = [i for p in info["participants"] for u in p.get("units") or [] for i in u.get("itemNames") or []]
             await self.data.fill_icons(list(dict.fromkeys(units)), list(dict.fromkeys(items)),
                                        info.get("tft_set_number"))
-        await asyncio.gather(*(self._fetch(u) for u in lobby_urls(match, self.data)))
-        png = await asyncio.to_thread(render_lobby, match, self.data, dict(self.images), tracked)
+        urls = lobby_urls(match, self.data) + [u for u in map(emblem_url, (ranks or {}).values()) if u]
+        await asyncio.gather(*(self._fetch(u) for u in dict.fromkeys(urls)))
+        png = await asyncio.to_thread(render_lobby, match, self.data, dict(self.images), tracked, ranks)
         self.renders[key] = png
         while len(self.renders) > self.MAX_RENDERS:
             self.renders.popitem(last=False)
@@ -284,8 +340,9 @@ class LobbyButton(discord.ui.DynamicItem[discord.ui.Button], template=rf"lobby:(
             return
         tracked = ({p["puuid"] for p in bot.db.guild_players(interaction.guild_id)}
                    if interaction.guild_id else set())
+        ranks = await bot.lobby.fetch_ranks(bot.riot, match, platform)
         try:
-            png = await bot.lobby.render(match, tracked)
+            png = await bot.lobby.render(match, tracked, ranks)
         except Exception:  # noqa: BLE001
             log.exception("Image du lobby %s", self.match_id)
             await interaction.followup.send("❌ Impossible de dessiner le lobby.", ephemeral=True)
