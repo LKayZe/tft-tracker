@@ -125,8 +125,9 @@ class FakeChannel:
     def __init__(self):
         self.sent = []
 
-    async def send(self, embed):
+    async def send(self, embed, view=None):
         m = FakeMessage(embed, len(self.sent) + 1)
+        m.view = view
         self.sent.append(m)
         return m
 
@@ -223,6 +224,7 @@ def test_full_cycle(tmp_path):
     result = channel.sent[1].embeds[0]
     assert "(**+10 LP**)" in result.description
     assert db.get_result("EUW1_42", PUUID)["lp_delta"] == 10
+    assert channel.sent[1].view.children[0].item.custom_id == "lobby:EUW1_42"      # bouton « Voir le lobby »
     assert not db.pending_for(PUUID) and db.get_player(PUUID)["last_match_id"] == "EUW1_42"
 
     # 5) tours suivants : rien de nouveau, pas de doublon (même via l'historique)
@@ -1024,3 +1026,104 @@ def test_raw_listing_parses_html(monkeypatch):
 
     ex = explore.ExploreIcons(Session())
     assert asyncio.run(ex._raw_list("latest", explore.RAW_ITEM_DIR)) == ["randuinsomen_xl.png", "zekes_herald.png"]
+
+
+# --- Bouton « Voir le lobby » ---------------------------------------------------------------------------
+
+def _lobby_match(n_units=8):
+    parts = []
+    for place in range(1, 9):
+        units = [{"character_id": f"DA_Unit{k}19", "tier": 1 + (k % 3), "rarity": [0, 1, 2, 4, 6][k % 5],
+                  "itemNames": ["TFT_Item_InfinityEdge"] * (3 if k == 0 else 0)} for k in range(n_units)]
+        parts.append({"puuid": f"p{place}", "placement": place, "level": 8, "riotIdGameName": f"Joueur Très Long Nom {place}",
+                      "riotIdTagline": "EUW", "units": units,
+                      "traits": [{"name": "DA_Mosher19", "style": 2, "num_units": 4, "tier_total": 3}]})
+    parts.reverse()
+    return {"metadata": {"match_id": "EUW1_8065239922"},
+            "info": {"participants": parts, "game_length": 2069, "tft_set_number": 19}}
+
+
+class _LobbyData:
+    def unit(self, api):
+        return {"name": api, "icon": f"https://x/{api}.png"}
+
+    def item(self, api):
+        return {"name": api, "icon": "https://x/item.png"}
+
+    def trait(self, api):
+        return {"name": fallback_name(api), "icon": None}
+
+
+def test_lobby_image_has_all_players_sorted_and_tracked_highlight():
+    import io as _io
+    from PIL import Image
+    from tracker import lobby
+    unit_img = Image.new("RGBA", (64, 80), (10, 200, 10, 255))
+    item_img = Image.new("RGBA", (40, 40), (200, 10, 10, 255))
+    images = {f"https://x/DA_Unit{k}19.png": unit_img for k in range(8)} | {"https://x/item.png": item_img}
+    png = lobby.render_lobby(_lobby_match(), _LobbyData(), images, tracked={"p3"})
+    img = Image.open(_io.BytesIO(png)).convert("RGB")
+    assert img.size == (lobby.PAD * 2 + lobby.LEFT_W + lobby.CELL_W * 8,
+                        lobby.PAD * 2 + lobby.HEADER_H + 8 * (lobby.ROW_H + lobby.ROW_GAP))
+    row_y = lambda place: lobby.PAD + lobby.HEADER_H + (place - 1) * (lobby.ROW_H + lobby.ROW_GAP)
+    # 1re ligne : pastille dorée ; 3e ligne : joueur suivi surligné ; 8e : pastille rouge
+    assert img.getpixel((lobby.PAD + 30, row_y(1) + lobby.ROW_H // 2 - 12)) == lobby.PLACE_COLORS[1]
+    assert img.getpixel((lobby.PAD + 1, row_y(3) + lobby.ROW_H // 2)) == lobby.ACCENT
+    assert img.getpixel((lobby.PAD + 30, row_y(8) + lobby.ROW_H // 2 - 12)) == lobby.BOTTOM4
+    # Portrait (vert) et objet (rouge) du premier champion de la 1re ligne
+    ux = lobby.PAD + lobby.LEFT_W + (lobby.CELL_W - lobby.PORTRAIT) // 2
+    assert img.getpixel((ux + 28, row_y(1) + 22 + 28)) == (10, 200, 10)
+    assert img.getpixel((ux + 28, row_y(1) + 22 + lobby.PORTRAIT + 4 + 9)) == (200, 10, 10)
+
+
+def test_lobby_image_without_icons_still_renders():
+    from tracker import lobby
+    assert lobby.render_lobby(_lobby_match(n_units=0), _LobbyData(), {})[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_lobby_helpers():
+    from tracker import lobby
+    assert lobby.match_platform("EUW1_8065239922") == "euw1"
+    assert lobby.match_platform("XX9_1") is None
+    assert lobby.lobby_view("pas un id") is None
+    view = lobby.lobby_view("EUW1_8065239922")
+    button = view.children[0].item
+    assert button.custom_id == "lobby:EUW1_8065239922" and button.label == "Voir le lobby" and str(button.emoji) == "👀"
+    m = lobby.LobbyButton.__discord_ui_compiled_template__.fullmatch("lobby:EUW1_8065239922")
+    assert m and m["mid"] == "EUW1_8065239922"
+    assert asyncio.run(lobby.LobbyButton.from_custom_id(None, None, m)).match_id == "EUW1_8065239922"
+    units = [{"rarity": 6, "tier": 1}, {"rarity": 0, "tier": 2}, {"rarity": 0, "tier": 1}]
+    assert [(u["rarity"], u["tier"]) for u in lobby.sorted_units(units)] == [(0, 1), (0, 2), (6, 1)]
+    assert lobby.lobby_urls(_lobby_match(2), _LobbyData()) == \
+        ["https://x/DA_Unit019.png", "https://x/item.png", "https://x/DA_Unit119.png"]
+
+
+def test_lobby_renderer_downloads_once_and_caches(tmp_path):
+    import io as _io
+    from PIL import Image
+    from tracker import lobby
+    buf = _io.BytesIO()
+    Image.new("RGBA", (20, 20), (1, 2, 3, 255)).save(buf, format="PNG")
+    calls = []
+
+    class Resp:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def raise_for_status(self): pass
+        async def read(self): return buf.getvalue()
+
+    class Session:
+        def get(self, url, **kw):
+            calls.append(url)
+            return Resp()
+
+    r = lobby.LobbyRenderer(Session(), _LobbyData())
+    match = _lobby_match(2)
+    png = asyncio.run(r.render(match, set()))
+    assert png[:4] == b"\x89PNG" and len(calls) == 3
+    assert asyncio.run(r.render(match, set())) == png and len(calls) == 3        # image gardée en cache
+    saved = tmp_path / "matches"
+    saved.mkdir()
+    (saved / "EUW1_1.json").write_text('{"metadata": {"match_id": "EUW1_1"}}')
+    assert lobby.load_saved_match(str(tmp_path), "EUW1_1") == {"metadata": {"match_id": "EUW1_1"}}
+    assert lobby.load_saved_match(str(tmp_path), "../secret") is None

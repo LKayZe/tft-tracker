@@ -52,6 +52,10 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 | `/diagnostic Pseudo#TAG` | Montre ce que l'API Riot répond pour ce joueur (rang, game en cours, historique) |
 | `/setkey <clé>` | Remplace la clé API Riot (serveur des alertes uniquement, réservé à `KEY_ALERT_USER_ID`) |
 
+Chaque carte de résultat a un bouton **👀 Voir le lobby** : il affiche, à la seule personne qui clique, une image
+des 8 joueurs de la partie (place, pseudo, niveau, champions avec étoiles et objets ; les joueurs suivis sont
+surlignés). `/refresh` ajoute ce bouton aux anciennes cartes.
+
 ## Bon à savoir
 
 - **Clé Riot de dev = 24 h.** Environ 3 h avant l'expiration, le bot poste une alerte (avec mention) sur le serveur

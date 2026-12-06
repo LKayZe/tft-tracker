@@ -11,6 +11,7 @@ import discord
 from discord import app_commands
 
 from . import embeds
+from .lobby import lobby_view
 from .ranks import rank_label
 from .riot import PLATFORM_TO_REGION, RANKED_TFT_QUEUE, REGIONS, RiotError
 
@@ -215,7 +216,8 @@ def register(bot: "TrackerBot") -> None:
         emb = await embeds.result_embed(match, puuid, platform, bot.data, bot.emoji_mgr,
                                         before=None, after=entry, delta=None, rank_note=note,
                                         display_name=f"{player['game_name']}#{player['tag_line']}")
-        await inter.followup.send(embed=emb)
+        view = lobby_view(match["metadata"]["match_id"])
+        await inter.followup.send(embed=emb, **({"view": view} if view else {}))
 
 
     @tree.command(name="refresh", description="Régénérer les dernières cartes de résultat de ce salon")
@@ -263,7 +265,7 @@ def register(bot: "TrackerBot") -> None:
                                             before=before, after=after, delta=delta, rank_note=note,
                                             display_name=f"{player['game_name']}#{player['tag_line']}")
             try:
-                await msg.edit(embed=new)
+                await msg.edit(embed=new, view=lobby_view(match_id))     # ajoute aussi le bouton « Voir le lobby »
                 done += 1
             except discord.HTTPException as exc:
                 skipped.append(f"{riot_id} (édition refusée : {exc.status})")

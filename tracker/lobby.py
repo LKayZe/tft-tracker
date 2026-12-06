@@ -1,0 +1,302 @@
+"""Bouton « Voir le lobby » : image des 8 compositions d'une partie (champions, étoiles, objets, pseudo)."""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+from collections import OrderedDict
+
+import aiohttp
+import discord
+from PIL import Image, ImageDraw, ImageFont
+
+from .riot import PLATFORM_TO_REGION, RiotError
+
+log = logging.getLogger(__name__)
+
+BUTTON_LABEL = "Voir le lobby"
+BUTTON_EMOJI = "👀"
+MATCH_ID_RE = r"[A-Z0-9]+_\d+"
+
+# --- Mise en page (px) ---------------------------------------------------------
+PAD = 16
+HEADER_H = 52
+ROW_H = 112
+ROW_GAP = 6
+LEFT_W = 270
+PORTRAIT = 56
+CELL_W = 64
+ITEM = 19
+STAR = 8
+
+BG = (30, 31, 34)
+ROW_BG = (43, 45, 49)
+ROW_TRACKED = (52, 56, 92)
+ACCENT = (114, 137, 218)
+TEXT = (242, 243, 245)
+MUTED = (181, 186, 193)
+PLACE_COLORS = {1: (241, 196, 15)}
+TOP4, BOTTOM4 = (46, 204, 113), (231, 76, 60)
+# Couleur du contour selon le coût (champ « rarity » de l'API : 0=1 PO, 1=2 PO, 2=3 PO, 4=4 PO, 6=5 PO…)
+RARITY_COLORS = {0: (128, 128, 128), 1: (17, 178, 136), 2: (32, 122, 199), 3: (32, 122, 199),
+                 4: (196, 64, 218), 5: (196, 64, 218)}
+HIGH_COST = (255, 185, 59)
+STAR_COLORS = {1: (192, 141, 92), 2: (199, 208, 216), 3: (245, 197, 66), 4: (92, 225, 230)}
+
+FONT_PATHS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+
+
+def font(size: int, bold: bool = True) -> ImageFont.ImageFont:
+    for path in (FONT_PATHS if bold else FONT_PATHS[::-1]):
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default(size=size)
+
+
+def match_platform(match_id: str) -> str | None:
+    """'EUW1_8065239922' -> 'euw1' (None si la plateforme est inconnue)."""
+    platform = match_id.split("_", 1)[0].lower()
+    return platform if platform in PLATFORM_TO_REGION else None
+
+
+def place_color(place: int) -> tuple[int, int, int]:
+    return PLACE_COLORS.get(place) or (TOP4 if place <= 4 else BOTTOM4)
+
+
+def rarity_color(rarity) -> tuple[int, int, int]:
+    return RARITY_COLORS.get(int(rarity or 0), HIGH_COST)
+
+
+def sorted_units(units: list[dict]) -> list[dict]:
+    """Du moins cher au plus cher, puis par étoiles (comme les sites de stats)."""
+    return sorted(units, key=lambda u: (int(u.get("rarity") or 0), int(u.get("tier") or 1)))
+
+
+def top_traits(traits: list[dict], data, limit: int = 3) -> list[str]:
+    active = [t for t in traits if int(t.get("style") or 0) > 0 and int(t.get("tier_total") or 0) != 1]
+    active.sort(key=lambda t: (int(t.get("style") or 0), int(t.get("num_units") or 0)), reverse=True)
+    return [f"{data.trait(t.get('name', '?'))['name']} {t.get('num_units', 0)}" for t in active[:limit]]
+
+
+def fit_text(draw: ImageDraw.ImageDraw, text: str, fnt, width: int) -> str:
+    if draw.textlength(text, font=fnt) <= width:
+        return text
+    while text and draw.textlength(text + "…", font=fnt) > width:
+        text = text[:-1]
+    return text + "…"
+
+
+def square(img: Image.Image, size: int) -> Image.Image:
+    """Recadre au centre en carré puis redimensionne."""
+    side = min(img.size)
+    left, top = (img.width - side) // 2, (img.height - side) // 2
+    return img.crop((left, top, left + side, top + side)).resize((size, size), Image.LANCZOS)
+
+
+def fit_icon(img: Image.Image, size: int) -> Image.Image:
+    """Icône d'objet : rognée sur sa partie visible, centrée dans un carré."""
+    bbox = img.getchannel("A").getbbox()
+    if bbox:
+        img = img.crop(bbox)
+    side = max(img.size)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
+def draw_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, color) -> None:
+    import math
+    pts = []
+    for i in range(10):
+        rad = r if i % 2 == 0 else r * 0.45
+        a = math.radians(-90 + 36 * i)
+        pts.append((cx + rad * math.cos(a), cy + rad * math.sin(a)))
+    draw.polygon(pts, fill=color, outline=(20, 20, 20))
+
+
+def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set[str] = frozenset()) -> bytes:
+    """Dessine le lobby. `images` : URL -> image déjà téléchargée (les absentes sont des cases vides)."""
+    info = match["info"]
+    players = sorted(info["participants"], key=lambda p: int(p.get("placement") or 8))
+    max_units = max([len(p.get("units") or []) for p in players] + [6])
+    width = PAD * 2 + LEFT_W + CELL_W * max_units
+    height = PAD * 2 + HEADER_H + len(players) * (ROW_H + ROW_GAP)
+    img = Image.new("RGBA", (width, height), BG)
+    d = ImageDraw.Draw(img)
+    f_title, f_name, f_small, f_place = font(22), font(19), font(14, bold=False), font(20)
+
+    mid = match.get("metadata", {}).get("match_id", "?")
+    secs = int(info.get("game_length") or 0)
+    d.text((PAD, PAD), "Lobby", font=f_title, fill=TEXT)
+    d.text((PAD + d.textlength("Lobby  ", font=f_title), PAD + 6),
+           f"{mid} · {secs // 60}m {secs % 60:02d}s", font=f_small, fill=MUTED)
+
+    y = PAD + HEADER_H
+    for p in players:
+        place = int(p.get("placement") or 8)
+        is_tracked = p.get("puuid") in tracked
+        d.rounded_rectangle((PAD, y, width - PAD, y + ROW_H), radius=8, fill=ROW_TRACKED if is_tracked else ROW_BG)
+        if is_tracked:
+            d.rectangle((PAD, y + 8, PAD + 3, y + ROW_H - 8), fill=ACCENT)
+
+        # Place
+        cx, cy = PAD + 30, y + ROW_H // 2
+        d.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), fill=place_color(place))
+        d.text((cx, cy), str(place), font=f_place, fill=(20, 20, 20), anchor="mm")
+
+        # Pseudo, niveau, synergies principales
+        tx, text_w = PAD + 60, LEFT_W - 70
+        name = f"{p.get('riotIdGameName') or '?'}#{p.get('riotIdTagline') or '?'}"
+        d.text((tx, y + 18), fit_text(d, name, f_name, text_w), font=f_name, fill=TEXT)
+        d.text((tx, y + 46), f"Niveau {p.get('level', '?')}", font=f_small, fill=MUTED)
+        traits = top_traits(p.get("traits") or [], data)
+        if traits:
+            d.text((tx, y + 68), fit_text(d, " · ".join(traits), f_small, text_w), font=f_small, fill=MUTED)
+
+        # Champions
+        x = PAD + LEFT_W
+        for u in sorted_units(p.get("units") or []):
+            ux = x + (CELL_W - PORTRAIT) // 2
+            stars = int(u.get("tier") or 1)
+            for s in range(stars):
+                sx = ux + PORTRAIT / 2 + (s - (stars - 1) / 2) * (STAR * 2 + 2)
+                draw_star(d, sx, y + 12, STAR, STAR_COLORS.get(stars, STAR_COLORS[3]))
+            py = y + 22
+            d.rectangle((ux - 2, py - 2, ux + PORTRAIT + 1, py + PORTRAIT + 1), fill=rarity_color(u.get("rarity")))
+            portrait = images.get(data.unit(u.get("character_id", "?"))["icon"] or "")
+            if portrait is not None:
+                img.alpha_composite(square(portrait, PORTRAIT), (ux, py))
+            else:
+                d.rectangle((ux, py, ux + PORTRAIT - 1, py + PORTRAIT - 1), fill=(70, 72, 78))
+            items = u.get("itemNames") or []
+            ix = ux + (PORTRAIT - len(items) * (ITEM + 1)) // 2
+            for it in items:
+                icon = images.get(data.item(it)["icon"] or "")
+                if icon is not None:
+                    img.alpha_composite(fit_icon(icon, ITEM), (ix, py + PORTRAIT + 4))
+                else:
+                    d.rectangle((ix, py + PORTRAIT + 4, ix + ITEM - 1, py + PORTRAIT + 3 + ITEM), fill=(90, 92, 98))
+                ix += ITEM + 1
+            x += CELL_W
+        y += ROW_H + ROW_GAP
+
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def lobby_urls(match: dict, data) -> list[str]:
+    urls = []
+    for p in match["info"]["participants"]:
+        for u in p.get("units") or []:
+            urls.append(data.unit(u.get("character_id", "?"))["icon"])
+            urls.extend(data.item(it)["icon"] for it in u.get("itemNames") or [])
+    return list(dict.fromkeys(u for u in urls if u))
+
+
+class LobbyRenderer:
+    """Télécharge les icônes (cache mémoire) et garde les dernières images de lobby."""
+
+    MAX_IMAGES = 600
+    MAX_RENDERS = 20
+
+    def __init__(self, session: aiohttp.ClientSession, data):
+        self.session = session
+        self.data = data
+        self.images: OrderedDict[str, Image.Image] = OrderedDict()
+        self.renders: OrderedDict[str, bytes] = OrderedDict()
+        self.sem = asyncio.Semaphore(8)
+
+    async def _fetch(self, url: str) -> None:
+        if url in self.images:
+            self.images.move_to_end(url)
+            return
+        async with self.sem:
+            try:
+                async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
+                    r.raise_for_status()
+                    raw = await r.read()
+                self.images[url] = Image.open(io.BytesIO(raw)).convert("RGBA")
+            except Exception as exc:  # noqa: BLE001 — une icône manquante ne doit pas bloquer l'image
+                log.debug("Icône lobby %s : %s", url, exc)
+                return
+        while len(self.images) > self.MAX_IMAGES:
+            self.images.popitem(last=False)
+
+    async def render(self, match: dict, tracked: set[str]) -> bytes:
+        key = f"{match.get('metadata', {}).get('match_id')}:{','.join(sorted(tracked))}"
+        if key in self.renders:
+            return self.renders[key]
+        info = match["info"]
+        if hasattr(self.data, "fill_icons"):
+            units = [u.get("character_id", "") for p in info["participants"] for u in p.get("units") or []]
+            items = [i for p in info["participants"] for u in p.get("units") or [] for i in u.get("itemNames") or []]
+            await self.data.fill_icons(list(dict.fromkeys(units)), list(dict.fromkeys(items)),
+                                       info.get("tft_set_number"))
+        await asyncio.gather(*(self._fetch(u) for u in lobby_urls(match, self.data)))
+        png = await asyncio.to_thread(render_lobby, match, self.data, dict(self.images), tracked)
+        self.renders[key] = png
+        while len(self.renders) > self.MAX_RENDERS:
+            self.renders.popitem(last=False)
+        return png
+
+
+def load_saved_match(data_dir: str, match_id: str) -> dict | None:
+    if not re.fullmatch(MATCH_ID_RE, match_id):
+        return None
+    try:
+        with open(os.path.join(data_dir, "matches", f"{match_id}.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+class LobbyButton(discord.ui.DynamicItem[discord.ui.Button], template=rf"lobby:(?P<mid>{MATCH_ID_RE})"):
+    """Bouton persistant : fonctionne sur les anciennes cartes, même après un redémarrage du bot."""
+
+    def __init__(self, match_id: str):
+        super().__init__(discord.ui.Button(label=BUTTON_LABEL, emoji=BUTTON_EMOJI,
+                                           style=discord.ButtonStyle.secondary, custom_id=f"lobby:{match_id}"))
+        self.match_id = match_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match):
+        return cls(match["mid"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot = interaction.client
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        match = load_saved_match(bot.config.data_dir, self.match_id)
+        platform = match_platform(self.match_id)
+        if match is None and platform:
+            try:
+                match = await bot.riot.match(self.match_id, platform)
+            except RiotError as exc:
+                await interaction.followup.send(f"❌ Erreur API Riot ({exc.status}).", ephemeral=True)
+                return
+            if match:
+                bot.data.save_match(match)
+        if not match:
+            await interaction.followup.send("❌ Partie introuvable chez Riot.", ephemeral=True)
+            return
+        tracked = ({p["puuid"] for p in bot.db.guild_players(interaction.guild_id)}
+                   if interaction.guild_id else set())
+        try:
+            png = await bot.lobby.render(match, tracked)
+        except Exception:  # noqa: BLE001
+            log.exception("Image du lobby %s", self.match_id)
+            await interaction.followup.send("❌ Impossible de dessiner le lobby.", ephemeral=True)
+            return
+        await interaction.followup.send(file=discord.File(io.BytesIO(png), filename=f"lobby_{self.match_id}.png"),
+                                        ephemeral=True)
+
+
+def lobby_view(match_id: str | None) -> discord.ui.View | None:
+    if not match_id or not re.fullmatch(MATCH_ID_RE, match_id):
+        return None
+    view = discord.ui.View(timeout=None)
+    view.add_item(LobbyButton(match_id))
+    return view
