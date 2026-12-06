@@ -13,6 +13,7 @@ from tracker.assets import EmojiManager, GameData
 from tracker.config import Config
 from tracker.db import Database
 from tracker.keywatch import KeyWatch
+from tracker.lobby import LobbyButton, LobbyRenderer
 from tracker.poller import Poller
 from tracker.recap import DailyRecap
 from tracker.riot import RiotClient
@@ -37,6 +38,8 @@ class TrackerBot(discord.Client):
         self.riot = RiotClient(self.config.riot_api_key, self.session)
         self.data = GameData(self.session, self.config.data_dir, self.config.cdragon_lang)
         self.emoji_mgr = EmojiManager(self, self.session)
+        self.lobby = LobbyRenderer(self.session, self.data)
+        self.add_dynamic_items(LobbyButton)          # bouton « Voir le lobby », y compris sur les anciennes cartes
         commands.register(self)
 
         await self.data.refresh(force=True)

@@ -8,6 +8,7 @@ from collections import defaultdict
 import discord
 
 from . import embeds
+from .lobby import lobby_view
 from .assets import EmojiManager, GameData
 from .db import Database
 from .ranks import games_played, lp_delta
@@ -208,6 +209,6 @@ class Poller:
             channel = self._channel_for(gid)
             if channel:
                 try:
-                    await channel.send(embed=emb)
+                    await channel.send(embed=emb, view=lobby_view(match_id))
                 except discord.HTTPException as exc:
                     log.warning("Envoi résultat impossible (guild %s) : %s", gid, exc)
