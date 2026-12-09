@@ -354,6 +354,27 @@ TRAIT_COLORS = {
 TRAIT_FALLBACK = {"bronze": "🟫", "silver": "⬜", "gold": "🟨", "prismatic": "🟪", "unique": "🟧"}
 
 
+# Emojis de placement pour /profil : carré arrondi avec le chiffre (or : 1re, vert : top 4, rouge : bottom 4)
+PLACE_COLORS = {1: ((241, 196, 15), (40, 32, 0)), **{p: ((59, 165, 93), (255, 255, 255)) for p in (2, 3, 4)},
+                **{p: ((218, 55, 60), (255, 255, 255)) for p in (5, 6, 7, 8)}}
+PLACE_FALLBACK = {1: "🟨", 2: "🟩", 3: "🟩", 4: "🟩", 5: "🟥", 6: "🟥", 7: "🟥", 8: "🟥"}
+BOLD_FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+
+
+def placement_png(place: int, size: int = 128) -> bytes:
+    from PIL import ImageFont
+    bg, fg = PLACE_COLORS[place]
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((4, 4, size - 5, size - 5), radius=size // 5, fill=bg + (255,))
+    path = next((p for p in BOLD_FONTS if os.path.exists(p)), None)
+    fnt = ImageFont.truetype(path, int(size * 0.72)) if path else ImageFont.load_default(size=int(size * 0.72))
+    d.text((size / 2, size / 2 + size * 0.02), str(place), font=fnt, fill=fg, anchor="mm")
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
 def emoji_name(prefix: str, api_name: str) -> str:
     clean = re.sub(r"[^A-Za-z0-9_]", "", api_name)
     clean = re.sub(r"^TFT_?(Item_)?", "", clean) or clean
@@ -436,6 +457,8 @@ class EmojiManager:
             log.warning("Impossible de lister les emojis d'application : %s", exc)
         for style, color in TRAIT_COLORS.items():
             await self._ensure(f"trait_{style}", lambda c=color: hexagon_png(c))
+        for place in PLACE_COLORS:
+            await self._ensure(f"place_{place}", lambda p=place: placement_png(p))
 
     async def _download(self, url: str) -> bytes:
         async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as r:
@@ -492,6 +515,11 @@ class EmojiManager:
 
     async def _trait_png(self, url: str, color: tuple[int, int, int]) -> bytes:
         return trait_emoji_png(await self._download_raw(url), color)
+
+    def placement(self, place: int) -> str:
+        """Emoji « chiffre dans un carré » ; à défaut, carré de couleur suivi du chiffre."""
+        place = min(max(int(place), 1), 8)
+        return self.cache.get(f"place_{place}") or f"{PLACE_FALLBACK[place]}{place}"
 
     def trait_style(self, style: str) -> str:
         return self.cache.get(f"trait_{style}") or TRAIT_FALLBACK[style]

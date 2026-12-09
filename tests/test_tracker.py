@@ -81,6 +81,9 @@ class FakeEmojis:
     async def trait_icon(self, api, style, url):
         return f"<:t{style[0]}_{api}:1>" if url else self.trait_style(style)
 
+    def placement(self, place):
+        return f"<:place_{place}:1>"
+
 
 class FakeRiot:
     key_invalid = False
@@ -1268,7 +1271,7 @@ def test_profile_embed_fields():
     assert "**Or I (51 LP)**" in f["Classé"] and "60 parties · 12 top 4 (20 %)" in f["Classé"]
     assert "Argent III (93 LP)" in f["Double Up"]
     recent = f["2 dernières ranked"]
-    assert recent.startswith("*La plus récente à gauche*\n🟨1 🟩3\n") and "Place moyenne **2,0**" in recent
+    assert recent.startswith("*La plus récente à gauche*\n<:place_1:1><:place_3:1>\n") and "Place moyenne **2,0**" in recent
     assert "🔥 2 top 4" in recent and "Progression" not in f
     assert "Slayer — 2 parties · moy. 2,0" in f["Synergies les plus jouées"]
     assert "Ziggs — 2 parties · moy. 2,0" in f["Champions les plus joués"]
@@ -1328,3 +1331,21 @@ def test_profile_progress_lines():
     emb = asyncio.run(profile.profile_embed("A#1", "euw1", [], [], "me", FakeData(), FakeEmojis(),
                                             ["Aujourd'hui : aucune ranked"]))
     assert {x.name: x.value for x in emb.fields}["Progression"] == "Aujourd'hui : aucune ranked"
+
+
+def test_placement_emojis_and_rows():
+    import io as _io
+    from PIL import Image
+    from tracker import profile
+    from tracker.assets import EmojiManager, PLACE_COLORS, placement_png
+    img = Image.open(_io.BytesIO(placement_png(1))).convert("RGBA")
+    assert img.size == (128, 128) and img.getpixel((14, 64))[:3] == PLACE_COLORS[1][0]
+    assert img.getpixel((0, 0))[3] == 0                                     # coins transparents
+    assert Image.open(_io.BytesIO(placement_png(7))).convert("RGB").getpixel((14, 64)) == PLACE_COLORS[7][0]
+
+    em = EmojiManager.__new__(EmojiManager)
+    em.cache = {"place_1": "<:place_1:9>"}
+    assert em.placement(1) == "<:place_1:9>" and em.placement(6) == "🟥6" and em.placement(12) == "🟥8"
+    rows = profile.placement_rows(list(range(1, 9)) * 3, FakeEmojis())
+    assert len(rows) == 3 and rows[0].count("<:place_") == 10 and " " not in rows[0]
+    assert profile.placement_rows([2, 6], em) == ["🟩2 🟥6"]                 # repli : séparés par des espaces
