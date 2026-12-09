@@ -50,7 +50,7 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 | `/leaderboard` | Classement |
 | `/lastgame Pseudo#TAG` | Affiche la carte de sa dernière ranked — pratique pour tester sans jouer |
 | `/diagnostic Pseudo#TAG` | Montre ce que l'API Riot répond pour ce joueur (rang, game en cours, historique) |
-| `/setkey <clé>` | Remplace la clé API Riot (serveur des alertes uniquement, réservé à `KEY_ALERT_USER_ID`) |
+| `/setkey <clé>` | Remplace la clé API Riot (serveur `KEY_ALERT_GUILD_ID` uniquement, réservé à `KEY_ALERT_USER_ID`) |
 
 Chaque carte de résultat a un bouton **👀 Voir le lobby** : il affiche, à la seule personne qui clique, une image
 des 8 joueurs de la partie (place, pseudo, niveau, champions avec étoiles et objets ; les joueurs suivis sont
@@ -58,18 +58,14 @@ surlignés). `/refresh` ajoute ce bouton aux anciennes cartes.
 
 ## Bon à savoir
 
-- **Clé Riot de dev = 24 h.** Environ 3 h avant l'expiration, le bot poste une alerte (avec mention) sur le serveur
-  configuré par `KEY_ALERT_GUILD_ID`, puis une autre si la clé expire. Régénère-la sur developer.riotgames.com, puis :
-  - **`/setkey <clé>`** (le plus simple, marche partout) : la commande n'existe que sur le serveur des alertes et
-    seul `KEY_ALERT_USER_ID` peut l'utiliser. Le bot teste la clé auprès de Riot, l'adopte tout de suite si elle
-    marche (sinon il garde l'ancienne), remet le compteur des 24 h à zéro et répond en message éphémère.
-    La clé est gardée dans `tracker.db` : elle survit aux redémarrages et redéploiements, tant que `RIOT_API_KEY`
-    n'est pas modifiée entre-temps (dans ce cas, c'est la nouvelle valeur de l'environnement qui gagne) ;
-  - **en local** : ou colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage ;
-  - **sur Coolify** : ou remplace `RIOT_API_KEY` dans *Environment Variables* puis clique **Restart**.
-
-  Le bot confirme dans Discord dès que la nouvelle clé fonctionne.
-  Une clé qui marche encore après 25 h est considérée comme permanente (clé personnelle) : plus d'alertes.
+- **Clé Riot** : le bot utilise une clé personnelle (developer.riotgames.com → l'app TigreTFTtracker), qui
+  n'expire pas. Pour en changer :
+  - **sur Coolify** : remplace `RIOT_API_KEY` dans *Environment Variables* puis clique **Restart** ;
+  - **`/setkey <clé>`** : la commande n'existe que sur le serveur `KEY_ALERT_GUILD_ID` et seul `KEY_ALERT_USER_ID`
+    peut l'utiliser. Le bot teste la clé auprès de Riot, l'adopte tout de suite si elle marche (sinon il garde
+    l'ancienne) et répond en message éphémère. La clé est gardée dans `tracker.db` : elle survit aux redémarrages,
+    tant que `RIOT_API_KEY` n'est pas modifiée entre-temps (dans ce cas, c'est la valeur de l'environnement qui gagne) ;
+  - **en local** : colle-la dans `.env` et enregistre : le bot la recharge tout seul, sans redémarrage.
 - **Récap de minuit** : heure de Paris par défaut (`RECAP_TZ` pour changer de fuseau). Si une game finie juste
   avant minuit n'est pas encore publiée par Riot, le bot attend jusqu'à 15 min pour l'inclure. Seules les games
   dont les LP sont connus comptent dans le total (les autres sont signalées « sans LP connus »).

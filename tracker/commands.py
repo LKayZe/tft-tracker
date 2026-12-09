@@ -73,7 +73,7 @@ def register(bot: "TrackerBot") -> None:
             entry = await bot.riot.ranked_entry(puuid, platform)
             ids = await bot.riot.match_ids(puuid, platform, count=1)
         except RiotError as exc:
-            await inter.followup.send(f"❌ Erreur API Riot ({exc.status}). Clé expirée ?")
+            await inter.followup.send(f"❌ Erreur API Riot ({exc.status}). Clé invalide ?")
             return
         bot.db.upsert_player(puuid, account["gameName"], account["tagLine"], platform)
         bot.db.save_rank(puuid, entry)
@@ -276,7 +276,7 @@ def register(bot: "TrackerBot") -> None:
             text = "Aucune carte de résultat trouvée dans les 200 derniers messages de ce salon."
         await inter.followup.send(text, ephemeral=True)
 
-    # --- /setkey : uniquement sur le serveur des alertes, uniquement pour le propriétaire du bot ---------------
+    # --- /setkey : uniquement sur le serveur du propriétaire, uniquement pour lui --------------------------------
     owner_guild, owner_id = bot.config.key_alert_guild_id, bot.config.key_alert_user_id
     if owner_guild and owner_id:
         @app_commands.command(name="setkey", description="Remplacer la clé API Riot (réservé au propriétaire du bot)")
