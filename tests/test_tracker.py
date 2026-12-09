@@ -109,6 +109,11 @@ class FakeRiot:
     async def check_key(self, key, platform="euw1"):
         return 200 if key.startswith("RGAPI-good") else 403
 
+    accounts: dict = {}
+
+    async def account_by_riot_id(self, game_name, tag_line, platform):
+        return self.accounts.get(f"{game_name}#{tag_line}")
+
 
 class FakeMessage:
     def __init__(self, embed, mid):
@@ -305,28 +310,29 @@ def test_spectator_403_falls_back_to_history(tmp_path):
     assert len(results) == 1 and "(**+10 LP**)" in results[0].embeds[0].description
 
 
-def test_riot_spectator_falls_back_to_lol():
+def test_riot_active_game_uses_tft_spectator_only():
+    """Plus de repli sur le spectator de LoL : seul spectator-tft-v5 est appelé, un 403 remonte tel quel."""
+    import pytest
     from tracker.riot import RiotClient, RiotError
 
     class R(RiotClient):
-        def __init__(self):
+        def __init__(self, refuse):
             super().__init__("k", None)
-            self.paths = []
+            self.paths, self.refuse = [], refuse
 
         async def _get(self, host, path, params=None, *, allow_404=True):
             self.paths.append(path)
-            if "/spectator/tft/" in path:
+            if self.refuse:
                 raise RiotError(403, path)
             return {"gameId": 7, "gameQueueConfigId": 1100, "platformId": "EUW1"}
 
-    r = R()
-    g1 = asyncio.run(r.active_game("p", "euw1"))
-    g2 = asyncio.run(r.active_game("p", "euw1"))
-    assert g1["gameQueueConfigId"] == 1100 and g2["gameId"] == 7
-    assert r.spectator_mode == "lol"
-    assert sum("/spectator/tft/" in p for p in r.paths) == 1   # on ne réessaie pas TFT à chaque appel
-    assert r.paths[-1] == "/lol/spectator/v5/active-games/by-summoner/p"
-
+    r = R(refuse=False)
+    assert asyncio.run(r.active_game("p", "euw1"))["gameId"] == 7
+    assert r.paths == ["/lol/spectator/tft/v5/active-games/by-puuid/p"]
+    r = R(refuse=True)
+    with pytest.raises(RiotError):
+        asyncio.run(r.active_game("p", "euw1"))
+    assert r.paths == ["/lol/spectator/tft/v5/active-games/by-puuid/p"]
 
 def test_fallback_names_unreal_engine_sets():
     cases = {
@@ -1146,3 +1152,54 @@ def test_emblem_file_for_set19_item_api_names():
     files = ["t_prodigy19_emblem.png", "t_pentakill_emblem.png", "t_slayer19_emblem.png"]
     assert emblem_file("TFT19_Item_ProdigyEmblemItem", files) == "t_prodigy19_emblem.png"
     assert emblem_file("DA_Prodigy19_Emblem", files) == "t_prodigy19_emblem.png"
+
+
+# --- Nouvelle clé Riot : PUUID chiffrés par projet ----------------------------------------------------------
+
+def test_migrate_puuid_keeps_tracking_history_and_pending(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    db.upsert_player("old", "KayZe", "CASE", "euw1")
+    db.track(1, "old", 9)
+    db.track(2, "old", 9)
+    db.add_pending("EUW1_1", "old")
+    db.add_result("EUW1_0", "old", 3, 20, 1000.0)
+    db.migrate_puuid("old", "new")
+    assert db.get_player("old") is None and db.get_player("new")["game_name"] == "KayZe"
+    assert [r["puuid"] for r in db.guild_players(1)] == ["new"] and db.guilds_tracking("new") == [1, 2]
+    assert [r["match_id"] for r in db.pending_for("new")] == ["EUW1_1"]
+    assert db.get_result("EUW1_0", "new")["placement"] == 3 and db.get_result("EUW1_0", "old") is None
+
+
+def test_poller_resyncs_puuids_when_key_changes(tmp_path):
+    from tracker.poller import Poller
+    db = Database(str(tmp_path / "t.db"))
+    db.upsert_player("old", "KayZe", "CASE", "euw1")
+    db.track(1, "old", 9)
+    riot = FakeRiot()
+    riot.accounts = {"KayZe#CASE": {"puuid": "new"}}
+    poller = Poller(FakeClient(FakeChannel()), db, riot, FakeData(), FakeEmojis(), 5)
+    asyncio.run(poller.sync_puuids())
+    assert db.get_player("new") is not None and db.get_player("old") is None
+    calls = []
+    riot.account_by_riot_id = lambda *a: calls.append(a)       # même clé : pas de nouvelle synchro
+    asyncio.run(poller.sync_puuids())
+    assert calls == []
+
+
+def test_live_embed_shows_whole_lobby_sorted_by_rank():
+    from tracker.embeds import live_embed
+    player = {"puuid": "me", "game_name": "KayZe", "tag_line": "CASE", "tier": "SILVER", "rank": "I", "lp": 65,
+              "platform": "euw1"}
+    game = {"gameId": 9, "platformId": "EUW1", "gameStartTime": 1_700_000_000_000,
+            "participants": [{"puuid": "me", "riotId": "KayZe#CASE"},
+                             {"puuid": "a", "riotId": "Koshi#3168"},
+                             {"puuid": "b", "riotId": "Daft_*#EXT"},
+                             {"puuid": "c", "riotId": "Inconnu#1"}]}
+    ranks = {"a": {"tier": "DIAMOND", "rank": "II", "leaguePoints": 34}, "b": None}
+    emb = asyncio.run(live_embed([player], game, FakeEmojis(), "euw1", ranks))
+    lines = emb.description.split("\n")
+    assert lines[0].startswith("Koshi#3168 — ") and "Diamant II (34 LP)" in lines[0]
+    assert lines[1].startswith("🎯 **KayZe#CASE**") and "Argent I (65 LP)" in lines[1]
+    assert sorted(lines[2:]) == ["Daft\\_\\*#EXT — Non classé", "Inconnu#1 — rang inconnu"]
+    fields = {f.name: f.value for f in emb.fields}
+    assert "Rang moyen du lobby" in fields

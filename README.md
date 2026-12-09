@@ -2,7 +2,8 @@
 
 Bot Discord qui suit les **ranked TFT** de tes potes :
 
-- 🎮 **Game en cours** : message dès qu'un joueur suivi lance une ranked (regroupé si plusieurs potes sont dans la même game).
+- 🎮 **Game en cours** : message dès qu'un joueur suivi lance une ranked (regroupé si plusieurs potes sont dans la même game),
+  avec les 8 joueurs du lobby classés par rang et le rang moyen.
 - 🏁 **Résultat de fin de game** : placement, durée, **changement de rang avec LP gagnés/perdus**, composition (icônes, étoiles, objets), augments, traits actifs, tacticien en vignette.
 - 🏆 **/leaderboard** : classement des joueurs suivis + rang moyen.
 - 📅 **Récap quotidien** : à minuit, bilan de la journée dans le salon du serveur — LP gagnés/perdus par joueur,

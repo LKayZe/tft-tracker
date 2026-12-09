@@ -153,17 +153,50 @@ async def result_embed(
     return embed
 
 
-async def live_embed(players: list, game: dict, emojis: EmojiManager, platform: str) -> discord.Embed:
-    lines = []
-    for p in players:
-        e = await emojis.rank(p["tier"])
-        lines.append(f"**{p['game_name']}#{p['tag_line']}** — {e} "
-                     f"{rank_label(p['tier'], p['rank'], p['lp'])}".replace("  ", " "))
+async def live_embed(players: list, game: dict, emojis: EmojiManager, platform: str,
+                     lobby_ranks: dict[str, dict | None] | None = None) -> discord.Embed:
+    """Début de partie : les joueurs suivis, et tout le lobby quand Riot le donne (spectator-tft-v5)."""
+    tracked = {p["puuid"]: p for p in players}
+    participants = [p for p in game.get("participants") or [] if p.get("puuid")]
+    lobby_ranks = lobby_ranks or {}
+    lines, values = [], []
+    if participants:
+        rows = []
+        for part in participants:
+            pu = part["puuid"]
+            if pu in tracked:                                    # rang frais de la base pour nos joueurs
+                t = tracked[pu]
+                entry = {"tier": t["tier"], "rank": t["rank"], "leaguePoints": t["lp"]} if t["tier"] else None
+                name = f"{t['game_name']}#{t['tag_line']}"
+            else:
+                entry = lobby_ranks.get(pu)
+                name = part.get("riotId") or "Joueur inconnu"
+            value = absolute_lp(entry["tier"], entry.get("rank"), entry.get("leaguePoints")) if entry else None
+            known = pu in tracked or pu in lobby_ranks          # rang lu (éventuellement « non classé »)
+            rows.append((value, name, entry, pu in tracked, known))
+            if value is not None:
+                values.append(value)
+        rows.sort(key=lambda r: -1 if r[0] is None else r[0], reverse=True)
+        for value, name, entry, is_tracked, known in rows:
+            label = discord.utils.escape_markdown(name)
+            if entry and entry.get("tier"):
+                e = await emojis.rank(entry["tier"])
+                rank = f"{e} {rank_label(entry['tier'], entry.get('rank'), entry.get('leaguePoints'))}".strip()
+            else:
+                rank = "Non classé" if known else "rang inconnu"
+            lines.append(f"{'🎯 **' + label + '**' if is_tracked else label} — {rank}")
+    else:
+        for p in players:
+            e = await emojis.rank(p["tier"])
+            lines.append(f"**{p['game_name']}#{p['tag_line']}** — {e} "
+                         f"{rank_label(p['tier'], p['rank'], p['lp'])}".replace("  ", " "))
     title = "🎮 Ranked TFT en cours" if len(players) == 1 else f"🎮 {len(players)} joueurs dans la même ranked !"
     embed = discord.Embed(title=title, description="\n".join(lines), color=BLURPLE)
     start = int(game.get("gameStartTime") or 0) // 1000
     if start > 0:
         embed.add_field(name="Lancée", value=f"<t:{start}:R>")
+    if participants and values:
+        embed.add_field(name="Rang moyen du lobby", value=average_rank(values))
     region = PLATFORM_TO_REGION.get(platform, platform.upper())
     embed.set_footer(text=f"{region} | Ranked TFT | {game.get('platformId', '')}_{game.get('gameId', '')}")
     return embed

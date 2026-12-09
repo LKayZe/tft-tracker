@@ -11,6 +11,7 @@ from . import embeds
 from .lobby import lobby_view
 from .assets import EmojiManager, GameData
 from .db import Database
+from .keywatch import key_hash
 from .ranks import games_played, lp_delta
 from .riot import RANKED_TFT_QUEUE, RiotClient, RiotError
 
@@ -44,14 +45,12 @@ class Poller:
             return                      # clé refusée : on ne martèle pas l'API, essai toutes les 10 min
         self.last_invalid_try = time.time() if self.riot.key_invalid else 0.0
         await self.data.refresh()
+        await self.sync_puuids()
         new_live: dict[str, list] = defaultdict(list)
         live_games: dict[str, dict] = {}
         ended: set[str] = set()
         # Sans spectator, l'historique devient la seule source : on le vérifie à chaque tour
-        # (idem quand on passe par le spectator de LoL, qui peut ne pas voir les games TFT)
         history_every = self.history_every if self.spectator_enabled else 1
-        if getattr(self.riot, "spectator_mode", "tft") == "lol":
-            history_every = 1
 
         for p in self.db.active_players():
             puuid, platform = p["puuid"], p["platform"]
@@ -63,7 +62,7 @@ class Poller:
                     if exc.status == 403:
                         self.spectator_off_until = time.time() + SPECTATOR_RETRY
                         log.warning(
-                            "Riot refuse les endpoints « game en cours » (spectator TFT et LoL, 403) alors que la "
+                            "Riot refuse spectator-tft-v5 (403) alors que la "
                             "clé fonctionne. Détection des games en cours désactivée (nouvel essai dans %d min) ; "
                             "les résultats de fin de game passent par l'historique des matchs.",
                             SPECTATOR_RETRY // 60,
@@ -71,6 +70,8 @@ class Poller:
                         history_every = 1
                     else:
                         log.warning("Spectator %s#%s : %s", p["game_name"], p["tag_line"], exc)
+                        if exc.status == 400:                    # PUUID chiffré pour une autre clé
+                            self.db.set_meta("puuid_key", "")
                         continue
 
             in_ranked = bool(game) and game.get("gameQueueConfigId") == RANKED_TFT_QUEUE
@@ -107,6 +108,27 @@ class Poller:
             for pend in self.db.pending_for(p["puuid"]):
                 await self._process_pending(p, pend)
 
+    async def sync_puuids(self, force: bool = False) -> None:
+        """À chaque nouvelle clé Riot : retrouve le PUUID de chaque joueur depuis son Riot ID.
+        Les PUUID sont chiffrés par projet Riot, donc ceux obtenus avec l'ancienne clé ne marchent plus."""
+        current = key_hash(self.riot.api_key)
+        if not force and self.db.get_meta("puuid_key") == current:
+            return
+        complete = True
+        for p in self.db.active_players():
+            try:
+                acc = await self.riot.account_by_riot_id(p["game_name"], p["tag_line"], p["platform"])
+            except RiotError as exc:
+                log.warning("Riot ID %s#%s : %s", p["game_name"], p["tag_line"], exc)
+                complete = False
+                continue
+            new = (acc or {}).get("puuid")
+            if new and new != p["puuid"]:
+                self.db.migrate_puuid(p["puuid"], new)
+                log.info("PUUID de %s#%s mis à jour pour la nouvelle clé Riot", p["game_name"], p["tag_line"])
+        if complete:
+            self.db.set_meta("puuid_key", current)
+
     async def _refresh_rank(self, puuid: str, platform: str) -> dict | None:
         try:
             entry = await self.riot.ranked_entry(puuid, platform)
@@ -120,8 +142,17 @@ class Poller:
         channel_id = self.db.get_channel(guild_id)
         return self.client.get_channel(channel_id) if channel_id else None
 
+    async def _lobby_ranks(self, game: dict, platform: str) -> dict[str, dict | None]:
+        """Rang actuel des joueurs du lobby (spectator-tft-v5 donne les 8 participants)."""
+        puuids = [p["puuid"] for p in game.get("participants") or [] if p.get("puuid")]
+        lobby = getattr(self.client, "lobby", None)
+        if not puuids or lobby is None:
+            return {}
+        return await lobby.fetch_ranks_for(self.riot, puuids, platform) or {}
+
     async def _post_live(self, key: str, puuids: list[str], game: dict) -> None:
         players = [self.db.get_player(x) for x in puuids]
+        lobby_ranks = await self._lobby_ranks(game, players[0]["platform"]) if players else {}
         by_guild: dict[int, list] = defaultdict(list)
         for pl in players:
             for gid in self.db.guilds_tracking(pl["puuid"]):
@@ -131,7 +162,7 @@ class Poller:
             if not channel:
                 continue
             try:
-                emb = await embeds.live_embed(pls, game, self.emojis, pls[0]["platform"])
+                emb = await embeds.live_embed(pls, game, self.emojis, pls[0]["platform"], lobby_ranks)
                 msg = await channel.send(embed=emb)
                 self.db.add_live_message(key, gid, channel.id, msg.id)
             except discord.HTTPException as exc:
