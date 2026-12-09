@@ -1203,3 +1203,74 @@ def test_live_embed_shows_whole_lobby_sorted_by_rank():
     assert sorted(lines[2:]) == ["Daft\\_\\*#EXT — Non classé", "Inconnu#1 — rang inconnu"]
     fields = {f.name: f.value for f in emb.fields}
     assert "Rang moyen du lobby" in fields
+
+
+# --- /profil -----------------------------------------------------------------------------------------------
+
+def _profile_match(mid, when, place, traits, units, queue=1100):
+    return {"metadata": {"match_id": mid},
+            "info": {"queue_id": queue, "game_datetime": when, "tft_set_number": 19,
+                     "participants": [{"puuid": "me", "placement": place, "companion": {},
+                                       "traits": [{"name": t, "style": s, "tier_total": tt, "num_units": 3}
+                                                  for t, s, tt in traits],
+                                       "units": [{"character_id": u} for u in units]},
+                                      {"puuid": "other", "placement": 9 - place}]}}
+
+
+def test_profile_summary_favorites_and_streak():
+    from tracker import profile
+    ms = [_profile_match("EUW1_3", 300, 2, [("DA_Mosher19", 2, 3), ("DA_TwistedFate19_UniqueTrait", 1, 1)],
+                         ["DA_Ziggs19", "DA_Ziggs19", "DA_Lux19"]),
+          _profile_match("EUW1_2", 200, 1, [("DA_Mosher19", 3, 3)], ["DA_Ziggs19"]),
+          _profile_match("EUW1_1", 100, 7, [("DA_KDA19", 1, 4), ("DA_Mosher19", 0, 3)], ["DA_Lux19"])]
+    s = profile.summarize(ms, "me")
+    assert s["placements"] == [2, 1, 7]
+    assert s["traits"] == {"DA_Mosher19": [2, 1], "DA_KDA19": [7]}       # inactive et synergie unique exclues
+    assert s["units"] == {"DA_Ziggs19": [2, 1], "DA_Lux19": [2, 7]}      # un champion compte une fois par partie
+    assert profile.favorites(s["units"]) == [("DA_Ziggs19", 2, 1.5), ("DA_Lux19", 2, 4.5)]
+    assert profile.streak([2, 1, 7]) == ("top", 2)
+    assert profile.streak([6, 8, 5, 1]) == ("bottom", 3)
+    assert profile.streak([3, 6]) is None and profile.streak([]) is None
+
+
+def test_recent_ranked_keeps_ranked_only_and_uses_cache():
+    from tracker import profile
+    games = {"EUW1_1": _profile_match("EUW1_1", 100, 4, [], []),
+             "EUW1_2": _profile_match("EUW1_2", 300, 1, [], [], queue=1090),
+             "EUW1_3": _profile_match("EUW1_3", 200, 6, [], [])}
+    calls = []
+
+    class Riot:
+        async def match_ids(self, puuid, platform, count=5):
+            return list(games)
+
+        async def match(self, mid, platform):
+            calls.append(mid)
+            return games[mid]
+
+    cache = profile.MatchCache()
+    ranked = asyncio.run(profile.recent_ranked(Riot(), cache, "me", "euw1"))
+    assert [m["metadata"]["match_id"] for m in ranked] == ["EUW1_3", "EUW1_1"]     # normale exclue, récente d'abord
+    asyncio.run(profile.recent_ranked(Riot(), cache, "me", "euw1"))
+    assert len(calls) == 3                                                         # 2e appel : tout vient du cache
+
+
+def test_profile_embed_fields():
+    from tracker import profile
+    ms = [_profile_match("EUW1_2", 200, 1, [("DA_Mosher19", 3, 3)], ["DA_Ziggs19"]),
+          _profile_match("EUW1_1", 100, 3, [("DA_Mosher19", 2, 3)], ["DA_Ziggs19"])]
+    entries = [{"queueType": "RANKED_TFT", "tier": "GOLD", "rank": "I", "leaguePoints": 51, "wins": 12, "losses": 48},
+               {"queueType": "RANKED_TFT_DOUBLE_UP", "tier": "SILVER", "rank": "III", "leaguePoints": 93,
+                "wins": 0, "losses": 5}]
+    emb = asyncio.run(profile.profile_embed("KayZe#CASE", "euw1", entries, ms, "me", FakeData(), FakeEmojis()))
+    f = {x.name: x.value for x in emb.fields}
+    assert emb.title == "Profil — KayZe#CASE"
+    assert "**Or I (51 LP)**" in f["Classé"] and "60 parties · 12 top 1 (20 %)" in f["Classé"]
+    assert "Argent III (93 LP)" in f["Double Up"]
+    recent = f["2 dernières ranked (de la plus récente à la plus ancienne)"]
+    assert recent.startswith("🟨🟩\n`1 3`") and "Place moyenne **2,0**" in recent and "🔥 2 top 4" in recent
+    assert "Slayer — 2 parties · moy. 2,0" in f["Synergies les plus jouées"]
+    assert "Ziggs — 2 parties · moy. 2,0" in f["Champions les plus joués"]
+    assert emb.footer.text == "EUW | Ranked TFT | statistiques sur les 2 dernières ranked"
+    empty = asyncio.run(profile.profile_embed("X#1", "euw1", [], [], "me", FakeData(), FakeEmojis()))
+    assert {x.name: x.value for x in empty.fields}["Classé"] == "Non classé"

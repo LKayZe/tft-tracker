@@ -12,6 +12,7 @@ from discord import app_commands
 
 from . import embeds
 from .lobby import lobby_view
+from .profile import profile_embed, recent_ranked
 from .ranks import rank_label
 from .riot import PLATFORM_TO_REGION, RANKED_TFT_QUEUE, REGIONS, RiotError
 
@@ -215,6 +216,38 @@ def register(bot: "TrackerBot") -> None:
         view = lobby_view(match["metadata"]["match_id"])
         await inter.followup.send(embed=emb, **({"view": view} if view else {}))
 
+
+    @tree.command(name="profil", description="Fiche d'un joueur : rang, forme récente, synergies et champions préférés")
+    @app_commands.guild_only()
+    @app_commands.describe(riot_id="Riot ID, ex : Pseudo#EUW (suivi ou non)", region="Serveur du joueur")
+    @app_commands.choices(region=REGION_CHOICES)
+    @app_commands.autocomplete(riot_id=tracked_autocomplete)
+    async def profil(inter: discord.Interaction, riot_id: str, region: app_commands.Choice[str] | None = None):
+        parsed = parse_riot_id(riot_id)
+        if not parsed:
+            await inter.response.send_message("❌ Format attendu : `Pseudo#TAG`", ephemeral=True)
+            return
+        await inter.response.defer()
+        tracked = bot.db.find_tracked(inter.guild_id, *parsed)
+        platform = REGIONS[region.value][0] if region else (
+            tracked["platform"] if tracked else REGIONS[bot.config.default_region][0])
+        try:
+            if tracked and not region:
+                puuid, name = tracked["puuid"], f"{tracked['game_name']}#{tracked['tag_line']}"
+            else:
+                acc = await bot.riot.account_by_riot_id(*parsed, platform)
+                if not acc:
+                    await inter.followup.send(f"❌ Riot ID introuvable : `{riot_id}`")
+                    return
+                puuid, name = acc["puuid"], f"{acc.get('gameName', parsed[0])}#{acc.get('tagLine', parsed[1])}"
+            await bot.data.refresh()
+            entries = await bot.riot.ranked_entries(puuid, platform)
+            matches = await recent_ranked(bot.riot, bot.matches, puuid, platform)
+        except RiotError as exc:
+            await inter.followup.send(f"❌ Erreur API Riot ({exc.status}).")
+            return
+        await inter.followup.send(embed=await profile_embed(name, platform, entries, matches, puuid,
+                                                            bot.data, bot.emoji_mgr))
 
     @tree.command(name="refresh", description="Régénérer les dernières cartes de résultat de ce salon")
     @app_commands.guild_only()
