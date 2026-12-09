@@ -81,7 +81,6 @@ class RiotClient:
         self.limiters: dict[str, RateLimiter] = {}
         self.key_invalid = False
         self.last_ok = 0.0            # dernier appel réussi (time.time())
-        self.spectator_mode = "tft"   # "tft" puis "lol" si spectator-tft est refusé
 
     async def _get(self, host: str, path: str, params: dict | None = None, *, allow_404=True):
         limiter = self.limiters.setdefault(host, RateLimiter())
@@ -131,17 +130,8 @@ class RiotClient:
 
     # --- spectator ---
     async def active_game(self, puuid: str, platform: str):
-        """Game en cours. Essaie spectator-tft-v5 ; si la clé n'y a pas droit (403, cas des
-        clés de dev), bascule sur spectator-v5 de LoL, qui peut aussi renvoyer les games TFT."""
-        if self.spectator_mode == "tft":
-            try:
-                return await self._get(platform, f"/lol/spectator/tft/v5/active-games/by-puuid/{puuid}")
-            except RiotError as exc:
-                if exc.status != 403:
-                    raise
-                log.info("spectator-tft-v5 refusé pour cette clé : bascule sur spectator-v5 (LoL)")
-                self.spectator_mode = "lol"
-        return await self._get(platform, f"/lol/spectator/v5/active-games/by-summoner/{puuid}")
+        """Game TFT en cours (spectator-tft-v5), avec tout le lobby dans « participants »."""
+        return await self._get(platform, f"/lol/spectator/tft/v5/active-games/by-puuid/{puuid}")
 
     # --- tft-league-v1 ---
     async def check_key(self, key: str, platform: str = "euw1") -> int:

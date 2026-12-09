@@ -258,7 +258,12 @@ class LobbyRenderer:
             self.images.popitem(last=False)
 
     async def fetch_ranks(self, riot, match: dict, platform: str | None) -> dict[str, dict | None] | None:
-        """Rang actuel des 8 joueurs (en parallèle, gardé 10 min). None si aucun n'a pu être lu."""
+        """Rang actuel des 8 joueurs d'une partie terminée. None si aucun n'a pu être lu."""
+        puuids = [p["puuid"] for p in match["info"]["participants"] if p.get("puuid")]
+        return await self.fetch_ranks_for(riot, puuids, platform)
+
+    async def fetch_ranks_for(self, riot, puuids: list[str], platform: str | None) -> dict[str, dict | None] | None:
+        """Rang actuel de ces joueurs (en parallèle, gardé 10 min). None si aucun n'a pu être lu."""
         if not platform:
             return None
         now = time.time()
@@ -272,7 +277,6 @@ class LobbyRenderer:
             except RiotError as exc:
                 log.info("Rang lobby %s… : %s", puuid[:8], exc)
 
-        puuids = [p["puuid"] for p in match["info"]["participants"] if p.get("puuid")]
         await asyncio.gather(*(one(pu) for pu in puuids))
         if len(self.ranks) > 2000:
             self.ranks = {k: v for k, v in self.ranks.items() if now - v[0] < RANK_TTL}
@@ -325,16 +329,22 @@ class LobbyButton(discord.ui.DynamicItem[discord.ui.Button], template=rf"lobby:(
     async def callback(self, interaction: discord.Interaction) -> None:
         bot = interaction.client
         await interaction.response.defer(ephemeral=True, thinking=True)
-        match = load_saved_match(bot.config.data_dir, self.match_id)
+        # La partie est redemandée à Riot : les PUUID d'un fichier enregistré avec une ancienne clé
+        # ne permettraient plus de lire les rangs. Le fichier local ne sert qu'en secours.
         platform = match_platform(self.match_id)
-        if match is None and platform:
+        match, error = None, None
+        if platform:
             try:
                 match = await bot.riot.match(self.match_id, platform)
             except RiotError as exc:
-                await interaction.followup.send(f"❌ Erreur API Riot ({exc.status}).", ephemeral=True)
-                return
+                error = exc
             if match:
                 bot.data.save_match(match)
+        if match is None:
+            match = load_saved_match(bot.config.data_dir, self.match_id)
+        if match is None and error is not None:
+            await interaction.followup.send(f"❌ Erreur API Riot ({error.status}).", ephemeral=True)
+            return
         if not match:
             await interaction.followup.send("❌ Partie introuvable chez Riot.", ephemeral=True)
             return

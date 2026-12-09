@@ -137,6 +137,21 @@ class Database:
             "wins": player["wins"], "losses": player["losses"],
         }
 
+    def migrate_puuid(self, old: str, new: str) -> None:
+        """Remplace un PUUID partout. Riot chiffre les PUUID différemment pour chaque clé de projet :
+        en passant de la clé de dev à une clé personnelle, ceux de la base deviennent invalides."""
+        if old == new:
+            return
+        c = self.conn
+        if c.execute("SELECT 1 FROM players WHERE puuid = ?", (new,)).fetchone():
+            c.execute("DELETE FROM players WHERE puuid = ?", (old,))          # déjà présent (re-/track)
+        else:
+            c.execute("UPDATE players SET puuid = ? WHERE puuid = ?", (new, old))
+        for table in ("tracked", "pending", "results"):
+            c.execute(f"UPDATE OR IGNORE {table} SET puuid = ? WHERE puuid = ?", (new, old))
+            c.execute(f"DELETE FROM {table} WHERE puuid = ?", (old,))
+        c.commit()
+
     def set_last_match(self, puuid: str, match_id: str | None) -> None:
         self._exec("UPDATE players SET last_match_id = ? WHERE puuid = ?", (match_id, puuid))
 

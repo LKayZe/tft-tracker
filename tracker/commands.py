@@ -167,10 +167,6 @@ def register(bot: "TrackerBot") -> None:
                 else "pas en game" if s == 404 else "refusé par Riot")
         lines.append(f"{ok(s)} Game en cours (spectator-tft-v5) : **{s}** — {live}")
 
-        s, body = await bot.riot.raw_status(platform, f"/lol/spectator/v5/active-games/by-summoner/{puuid}")
-        live = (f"en game, file {body.get('gameQueueConfigId')}" if s == 200 and isinstance(body, dict)
-                else "pas en game" if s == 404 else "refusé par Riot")
-        lines.append(f"{ok(s)} Game en cours, repli LoL (spectator-v5) : **{s}** — {live}")
 
         s, ids = await bot.riot.raw_status(match_host, f"/tft/match/v1/matches/by-puuid/{puuid}/ids?count=5")
         lines.append(f"{ok(s)} Historique (tft-match-v1) : **{s}** — "
