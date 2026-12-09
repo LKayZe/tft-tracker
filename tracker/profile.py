@@ -147,6 +147,13 @@ def profile_bounds_now(tz_name: str | None) -> tuple[float, float]:
     return progress_bounds(time.time(), load_tz(tz_name))
 
 
+def placement_rows(placements: list[int], emojis, per_row: int = 10) -> list[str]:
+    """Lignes de 10 placements (emojis « chiffre dans un carré », collés quand ce sont de vrais emojis)."""
+    icons = [emojis.placement(p) for p in placements]
+    sep = "" if all(i.startswith("<") for i in icons) else " "
+    return [sep.join(icons[i:i + per_row]) for i in range(0, len(icons), per_row)]
+
+
 def placement_square(place: int) -> str:
     return "🟨" if place == 1 else ("🟩" if place <= 4 else "🟥")
 
@@ -194,7 +201,7 @@ async def profile_embed(name: str, platform: str, entries: list[dict], matches: 
         top4 = sum(p <= 4 for p in placements)
         top1 = sum(p == 1 for p in placements)
         lines = ["*La plus récente à gauche*",
-                 " ".join(f"{placement_square(p)}{p}" for p in placements),
+                 *placement_rows(placements, emojis),
                  f"Place moyenne **{fmt_avg(sum(placements) / n)}** · Top 4 **{fmt_pct(top4, n)}** · "
                  f"Top 1 **{fmt_pct(top1, n)}**"]
         s = streak(placements)
