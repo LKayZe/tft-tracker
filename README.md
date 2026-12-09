@@ -51,6 +51,7 @@ Tu dois voir `Connecté en tant que ...` dans la console.
 | `/leaderboard` | Classement |
 | `/lastgame Pseudo#TAG` | Affiche la carte de sa dernière ranked — pratique pour tester sans jouer |
 | `/diagnostic Pseudo#TAG` | Montre ce que l'API Riot répond pour ce joueur (rang, game en cours, historique) |
+| `/profil Pseudo#TAG` | Fiche d'un joueur (suivi ou non) : rang Classé et Double Up, 20 dernières ranked (placements, moyenne, top 4, série), synergies et champions les plus joués |
 | `/setkey <clé>` | Remplace la clé API Riot (serveur `KEY_ALERT_GUILD_ID` uniquement, réservé à `KEY_ALERT_USER_ID`) |
 
 Chaque carte de résultat a un bouton **👀 Voir le lobby** : il affiche, à la seule personne qui clique, une image

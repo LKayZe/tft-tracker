@@ -160,8 +160,12 @@ class RiotClient:
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             return 0, str(exc)
 
+    async def ranked_entries(self, puuid: str, platform: str) -> list[dict]:
+        """Toutes les files classées du joueur (Classé, Double Up…)."""
+        return await self._get(platform, f"/tft/league/v1/by-puuid/{puuid}") or []
+
     async def ranked_entry(self, puuid: str, platform: str) -> dict | None:
-        entries = await self._get(platform, f"/tft/league/v1/by-puuid/{puuid}") or []
+        entries = await self.ranked_entries(puuid, platform)
         for e in entries:
             if e.get("queueType") == "RANKED_TFT":
                 return e

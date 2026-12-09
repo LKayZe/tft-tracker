@@ -14,6 +14,7 @@ from tracker.config import Config
 from tracker.db import Database
 from tracker.keywatch import KeyWatch
 from tracker.lobby import LobbyButton, LobbyRenderer
+from tracker.profile import MatchCache
 from tracker.poller import Poller
 from tracker.recap import DailyRecap
 from tracker.riot import RiotClient
@@ -39,6 +40,7 @@ class TrackerBot(discord.Client):
         self.data = GameData(self.session, self.config.data_dir, self.config.cdragon_lang)
         self.emoji_mgr = EmojiManager(self, self.session)
         self.lobby = LobbyRenderer(self.session, self.data)
+        self.matches = MatchCache()                  # parties déjà lues pour /profil
         self.add_dynamic_items(LobbyButton)          # bouton « Voir le lobby », y compris sur les anciennes cartes
         commands.register(self)
 
