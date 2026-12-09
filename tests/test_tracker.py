@@ -403,47 +403,19 @@ def make_keywatch(tmp_path, key="RGAPI-old"):
     db.set_channel(1187178196219723907, 555)
     riot, channel = FakeRiot(), AlertChannel()
     riot.api_key = key
-    kw = KeyWatch(FakeClient(channel), db, riot, str(env), 1187178196219723907, 386870742811410434)
+    kw = KeyWatch(db, riot, str(env))
     return kw, riot, channel, env
 
 
-def test_key_alerts_before_and_at_expiry_then_confirms(tmp_path):
+def test_no_key_expiry_alerts_anymore(tmp_path):
+    """Clé personnelle : plus aucune alerte, même 21 h après ou quand Riot refuse la clé."""
     import os
     kw, riot, channel, env = make_keywatch(tmp_path)
     t0 = os.path.getmtime(env)
-    riot.last_ok = t0 + 60
-    asyncio.run(kw.check(now=t0 + 3600))                  # 1 h : rien
-    asyncio.run(kw.check(now=t0 + 20 * 3600))             # 20 h : rien
-    assert channel.sent == []
-    asyncio.run(kw.check(now=t0 + 21 * 3600 + 60))        # 21 h : alerte ~3 h avant
-    asyncio.run(kw.check(now=t0 + 22 * 3600))             # pas de doublon
-    assert len(channel.sent) == 1
-    assert channel.sent[0].startswith("<@386870742811410434> ⏰") and f"<t:{int(t0 + 86400)}:t>" in channel.sent[0]
-
-    riot.key_invalid = True                               # 24 h : Riot refuse la clé
-    asyncio.run(kw.check(now=t0 + 24 * 3600 + 60))
-    asyncio.run(kw.check(now=t0 + 24 * 3600 + 120))
-    assert len(channel.sent) == 2 and "a expiré" in channel.sent[1]
-
-    env.write_text("DISCORD_TOKEN=x\nRIOT_API_KEY=RGAPI-new\n")   # l'utilisateur colle la nouvelle clé
-    os.utime(env, (t0 + 25 * 3600, t0 + 25 * 3600))
-    asyncio.run(kw.check(now=t0 + 25 * 3600 + 10))
-    assert riot.api_key == "RGAPI-new" and riot.key_invalid is False
-    assert len(channel.sent) == 2                         # pas encore d'appel réussi avec la nouvelle clé
-    riot.last_ok = t0 + 25 * 3600 + 30
-    asyncio.run(kw.check(now=t0 + 25 * 3600 + 60))
-    assert len(channel.sent) == 3 and "Nouvelle clé" in channel.sent[2] and "<@" not in channel.sent[2]
-
-
-def test_permanent_key_stops_alerting(tmp_path):
-    import os
-    kw, riot, channel, env = make_keywatch(tmp_path)
-    t0 = os.path.getmtime(env)
-    riot.last_ok = t0 + 24 * 3600 + 3600                  # marche encore 25 h après
-    asyncio.run(kw.check(now=t0 + 26 * 3600))
-    assert kw.db.get_meta("key_state") == "permanent"
-    for h in (45, 46, 47, 70):
+    for h in (1, 21.5, 24.5, 26):
         asyncio.run(kw.check(now=t0 + h * 3600))
+    riot.key_invalid = True
+    asyncio.run(kw.check(now=t0 + 30 * 3600))
     assert channel.sent == []
 
 
@@ -566,28 +538,15 @@ def test_setkey_rejects_bad_key_and_keeps_old(tmp_path):
     assert riot.api_key == "RGAPI-old" and not kw.db.get_meta("key_override")
 
 
-def test_setkey_switches_key_resets_timer_and_confirms(tmp_path):
-    import os
+def test_setkey_switches_key(tmp_path):
     kw, riot, channel, env = make_keywatch(tmp_path)
-    t0 = os.path.getmtime(env)
-    riot.key_invalid = True                                   # la clé a expiré
-    asyncio.run(kw.check(now=t0 + 24 * 3600 + 60))
-    assert "a expiré" in channel.sent[-1] and "/setkey" in channel.sent[-1]
-
-    now = t0 + 25 * 3600
-    ok, msg = asyncio.run(kw.set_key("RGAPI-good-1", now=now))
-    assert ok and msg.startswith("✅")
+    riot.key_invalid = True
+    ok, msg = asyncio.run(kw.set_key("RGAPI-good-1", now=1000.0))
+    assert ok and msg == "✅ Clé acceptée par Riot et utilisée dès maintenant."
     assert riot.api_key == "RGAPI-good-1" and riot.key_invalid is False
     assert kw.db.get_meta("key_override") == "RGAPI-good-1"
-    assert float(kw.db.get_meta("key_seen_at")) == now        # compteur des 24 h remis à maintenant (pas au .env)
-
-    asyncio.run(kw.check(now=now + 60))                       # confirmation dans le salon, sans mention
-    assert "Nouvelle clé" in channel.sent[-1] and "<@" not in channel.sent[-1]
-    n = len(channel.sent)
-    asyncio.run(kw.check(now=now + 20 * 3600))                # pas d'alerte avant ~21 h
-    assert len(channel.sent) == n
-    asyncio.run(kw.check(now=now + 21 * 3600 + 60))
-    assert "expire bientôt" in channel.sent[-1]
+    asyncio.run(kw.check(now=2000.0))
+    assert channel.sent == []
 
 
 def test_setkey_survives_restart_until_env_changes(tmp_path):
@@ -598,12 +557,12 @@ def test_setkey_survives_restart_until_env_changes(tmp_path):
 
     riot2 = FakeRiot()                                        # redémarrage : RIOT_API_KEY inchangée
     riot2.api_key = "RGAPI-old"
-    KeyWatch(FakeClient(channel), kw.db, riot2, str(env), 1187178196219723907, 386870742811410434)
+    KeyWatch(kw.db, riot2, str(env))
     assert riot2.api_key == "RGAPI-good-2"
 
     riot3 = FakeRiot()                                        # redémarrage après mise à jour de RIOT_API_KEY
     riot3.api_key = "RGAPI-from-coolify"
-    KeyWatch(FakeClient(channel), kw.db, riot3, str(env), 1187178196219723907, 386870742811410434)
+    KeyWatch(kw.db, riot3, str(env))
     assert riot3.api_key == "RGAPI-from-coolify" and not kw.db.get_meta("key_override")
 
 

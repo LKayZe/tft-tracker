@@ -108,7 +108,7 @@ class RiotClient:
                     # de la clé sans qu'elle soit expirée) : la clé n'est plus valable
                     if resp.status == 401 or (resp.status == 403 and "/spectator/" not in path):
                         if not self.key_invalid:
-                            log.error("Clé Riot refusée (%s) : expirée ou invalide. Régénère-la puis utilise "
+                            log.error("Clé Riot refusée (%s) : révoquée ou invalide. Remplace-la puis utilise "
                                       "/setkey (ou mets à jour .env en local).", resp.status)
                         self.key_invalid = True
                     if resp.status >= 500 and attempt < 3:

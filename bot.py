@@ -54,18 +54,17 @@ class TrackerBot(discord.Client):
             await self.tree.sync()
             log.info("Commandes synchronisées globalement (tous les serveurs)")
 
-        # /setkey n'existe que sur le serveur des alertes (sauf s'il vient d'être synchronisé comme serveur de test)
+        # /setkey n'existe que sur le serveur du propriétaire (sauf s'il vient d'être synchronisé comme serveur de test)
         alert_guild = self.config.key_alert_guild_id
         if alert_guild and alert_guild != self.config.dev_guild_id:
             try:
                 await self.tree.sync(guild=discord.Object(id=alert_guild))
-                log.info("Commande /setkey synchronisée sur le serveur des alertes %s", alert_guild)
+                log.info("Commande /setkey synchronisée sur le serveur %s", alert_guild)
             except discord.HTTPException as exc:
                 log.warning("Impossible de synchroniser /setkey sur %s : %s", alert_guild, exc)
 
         self.poller = Poller(self, self.db, self.riot, self.data, self.emoji_mgr, self.config.history_every)
-        self.keywatch = KeyWatch(self, self.db, self.riot, self.config.env_path,
-                                 self.config.key_alert_guild_id, self.config.key_alert_user_id)
+        self.keywatch = KeyWatch(self.db, self.riot, self.config.env_path)
         self.recap = DailyRecap(self, self.db, self.emoji_mgr, self.config.recap_tz)
         self.poll_task = asyncio.create_task(self._poll_loop())
 
