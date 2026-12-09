@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 from collections import OrderedDict, defaultdict
 
@@ -14,6 +15,8 @@ from .riot import PLATFORM_TO_REGION, RANKED_TFT_QUEUE, RiotError
 log = logging.getLogger(__name__)
 
 RECENT = 20                 # nombre de ranked analysées
+MAX_HISTORY = 40            # parties de l'historique parcourues au plus pour en trouver RECENT ranked
+BATCH = 10
 TOP = 5                     # synergies / champions affichés
 QUEUE_NAMES = {"RANKED_TFT": "Classé", "RANKED_TFT_DOUBLE_UP": "Double Up"}
 BLURPLE = 0x5865F2
@@ -39,9 +42,11 @@ class MatchCache:
             self.items.popitem(last=False)
 
 
-async def recent_ranked(riot, cache: MatchCache, puuid: str, platform: str, count: int = RECENT) -> list[dict]:
-    """Les `count` dernières parties de l'historique, réduites aux ranked TFT, de la plus récente à la plus ancienne."""
-    ids = await riot.match_ids(puuid, platform, count=count)
+async def recent_ranked(riot, cache: MatchCache, puuid: str, platform: str, count: int = RECENT,
+                        max_history: int = MAX_HISTORY) -> list[dict]:
+    """Les `count` dernières ranked TFT, de la plus récente à la plus ancienne. L'historique de Riot mélange
+    toutes les files (normales, Double Up…) : on le parcourt par paquets de 10, jusqu'à `max_history` parties."""
+    ids = await riot.match_ids(puuid, platform, count=max_history)
     sem = asyncio.Semaphore(5)
 
     async def one(mid: str) -> dict | None:
@@ -58,10 +63,14 @@ async def recent_ranked(riot, cache: MatchCache, puuid: str, platform: str, coun
             cache.put(mid, m)
         return m
 
-    matches = [m for m in await asyncio.gather(*(one(i) for i in ids)) if m]
-    ranked = [m for m in matches if m["info"].get("queue_id") == RANKED_TFT_QUEUE]
+    ranked: list[dict] = []
+    for i in range(0, len(ids), BATCH):
+        batch = [m for m in await asyncio.gather(*(one(x) for x in ids[i:i + BATCH])) if m]
+        ranked += [m for m in batch if m["info"].get("queue_id") == RANKED_TFT_QUEUE]
+        if len(ranked) >= count:
+            break
     ranked.sort(key=lambda m: m["info"].get("game_datetime") or 0, reverse=True)
-    return ranked
+    return ranked[:count]
 
 
 def me_in(match: dict, puuid: str) -> dict | None:
@@ -108,6 +117,36 @@ def streak(placements: list[int]) -> tuple[str, int] | None:
     return (kind, n) if n >= 2 else None
 
 
+def progress(rows: list, today_start: float, week_start: float) -> list[str]:
+    """« Aujourd'hui : −15 LP (2 parties) », « 7 derniers jours : +62 LP (9 parties) »."""
+    lines = []
+    for label, start in (("Aujourd'hui", today_start), ("7 derniers jours", week_start)):
+        games = [r for r in rows if r["played_at"] >= start]
+        if not games:
+            lines.append(f"{label} : aucune ranked")
+            continue
+        known = [r["lp_delta"] for r in games if r["lp_delta"] is not None]
+        total = sum(known)
+        approx = "≈ " if len(known) < len(games) else ""
+        sign = "+" if total > 0 else ("−" if total < 0 else "")
+        lp = f"**{approx}{sign}{abs(total)} LP**" if known else "LP inconnus"
+        lines.append(f"{label} : {lp} ({len(games)} partie{'s' if len(games) > 1 else ''})")
+    return lines
+
+
+def progress_bounds(now: float, tz) -> tuple[float, float]:
+    """Début du jour (fuseau du récap) et il y a 7 jours."""
+    today = dt.datetime.fromtimestamp(now, tz).date()
+    start = dt.datetime.combine(today, dt.time(0), tz).timestamp()
+    return start, now - 7 * 86400
+
+
+def profile_bounds_now(tz_name: str | None) -> tuple[float, float]:
+    import time
+    from .recap import load_tz
+    return progress_bounds(time.time(), load_tz(tz_name))
+
+
 def placement_square(place: int) -> str:
     return "🟨" if place == 1 else ("🟩" if place <= 4 else "🟥")
 
@@ -125,12 +164,14 @@ async def queue_block(entry: dict, emojis: EmojiManager) -> str:
     rank = rank_label(entry.get("tier"), entry.get("rank"), entry.get("leaguePoints"))
     wins, losses = int(entry.get("wins") or 0), int(entry.get("losses") or 0)
     games = wins + losses
-    line2 = f"{games} parties · {wins} top 1 ({fmt_pct(wins, games)})" if games else "Aucune partie cette saison"
+    # Pour TFT, les « wins » de Riot sont les top 4 (1re à 4e place), pas les 1res places
+    line2 = f"{games} parties · {wins} top 4 ({fmt_pct(wins, games)})" if games else "Aucune partie cette saison"
     return f"{emblem} **{rank}**\n{line2}".strip()
 
 
 async def profile_embed(name: str, platform: str, entries: list[dict], matches: list[dict], puuid: str,
-                        data: GameData, emojis: EmojiManager) -> discord.Embed:
+                        data: GameData, emojis: EmojiManager, progress_lines: list[str] | None = None
+                        ) -> discord.Embed:
     stats = summarize(matches, puuid)
     placements = stats["placements"]
     embed = discord.Embed(title=f"Profil — {discord.utils.escape_markdown(name)}", color=BLURPLE)
@@ -143,19 +184,23 @@ async def profile_embed(name: str, platform: str, entries: list[dict], matches: 
         embed.add_field(name="Double Up", value=await queue_block(by_queue["RANKED_TFT_DOUBLE_UP"], emojis),
                         inline=True)
 
+    # Progression en LP (joueurs suivis : le bot enregistre les LP de chaque partie)
+    if progress_lines:
+        embed.add_field(name="Progression", value="\n".join(progress_lines), inline=False)
+
     # Forme récente
     if placements:
         n = len(placements)
         top4 = sum(p <= 4 for p in placements)
         top1 = sum(p == 1 for p in placements)
-        lines = ["".join(placement_square(p) for p in placements),
-                 "`" + " ".join(str(p) for p in placements) + "`",
+        lines = ["*La plus récente à gauche*",
+                 " ".join(f"{placement_square(p)}{p}" for p in placements),
                  f"Place moyenne **{fmt_avg(sum(placements) / n)}** · Top 4 **{fmt_pct(top4, n)}** · "
                  f"Top 1 **{fmt_pct(top1, n)}**"]
         s = streak(placements)
         if s:
             lines.append(f"🔥 {s[1]} top 4 d'affilée" if s[0] == "top" else f"🧊 {s[1]} bottom 4 d'affilée")
-        embed.add_field(name=f"{n} dernières ranked (de la plus récente à la plus ancienne)",
+        embed.add_field(name=f"{n} dernières ranked" if n > 1 else "Dernière ranked",
                         value="\n".join(lines), inline=False)
 
         # Icônes d'un set tout neuf, puis synergies et champions préférés

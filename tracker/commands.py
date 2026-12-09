@@ -12,7 +12,7 @@ from discord import app_commands
 
 from . import embeds
 from .lobby import lobby_view
-from .profile import profile_embed, recent_ranked
+from .profile import profile_bounds_now, profile_embed, progress, recent_ranked
 from .ranks import rank_label
 from .riot import PLATFORM_TO_REGION, RANKED_TFT_QUEUE, REGIONS, RiotError
 
@@ -246,8 +246,12 @@ def register(bot: "TrackerBot") -> None:
         except RiotError as exc:
             await inter.followup.send(f"❌ Erreur API Riot ({exc.status}).")
             return
+        progress_lines = None
+        if tracked and tracked["puuid"] == puuid:
+            today_start, week_start = profile_bounds_now(bot.config.recap_tz)
+            progress_lines = progress(bot.db.player_results_since(puuid, week_start), today_start, week_start)
         await inter.followup.send(embed=await profile_embed(name, platform, entries, matches, puuid,
-                                                            bot.data, bot.emoji_mgr))
+                                                            bot.data, bot.emoji_mgr, progress_lines))
 
     @tree.command(name="refresh", description="Régénérer les dernières cartes de résultat de ce salon")
     @app_commands.guild_only()

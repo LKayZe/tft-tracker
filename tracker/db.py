@@ -243,6 +243,13 @@ class Database:
             (guild_id, start, end),
         ).fetchall()
 
+    def player_results_since(self, puuid: str, start: float) -> list[sqlite3.Row]:
+        """Parties enregistrées d'un joueur depuis `start` (pour la progression de /profil)."""
+        return self._exec(
+            "SELECT placement, lp_delta, played_at FROM results WHERE puuid = ? AND played_at >= ? "
+            "ORDER BY played_at", (puuid, start),
+        ).fetchall()
+
     def get_result(self, match_id: str, puuid: str) -> sqlite3.Row | None:
         return self._exec(
             "SELECT * FROM results WHERE match_id = ? AND puuid = ?", (match_id, puuid)
