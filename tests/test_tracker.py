@@ -1265,12 +1265,66 @@ def test_profile_embed_fields():
     emb = asyncio.run(profile.profile_embed("KayZe#CASE", "euw1", entries, ms, "me", FakeData(), FakeEmojis()))
     f = {x.name: x.value for x in emb.fields}
     assert emb.title == "Profil — KayZe#CASE"
-    assert "**Or I (51 LP)**" in f["Classé"] and "60 parties · 12 top 1 (20 %)" in f["Classé"]
+    assert "**Or I (51 LP)**" in f["Classé"] and "60 parties · 12 top 4 (20 %)" in f["Classé"]
     assert "Argent III (93 LP)" in f["Double Up"]
-    recent = f["2 dernières ranked (de la plus récente à la plus ancienne)"]
-    assert recent.startswith("🟨🟩\n`1 3`") and "Place moyenne **2,0**" in recent and "🔥 2 top 4" in recent
+    recent = f["2 dernières ranked"]
+    assert recent.startswith("*La plus récente à gauche*\n🟨1 🟩3\n") and "Place moyenne **2,0**" in recent
+    assert "🔥 2 top 4" in recent and "Progression" not in f
     assert "Slayer — 2 parties · moy. 2,0" in f["Synergies les plus jouées"]
     assert "Ziggs — 2 parties · moy. 2,0" in f["Champions les plus joués"]
     assert emb.footer.text == "EUW | Ranked TFT | statistiques sur les 2 dernières ranked"
     empty = asyncio.run(profile.profile_embed("X#1", "euw1", [], [], "me", FakeData(), FakeEmojis()))
     assert {x.name: x.value for x in empty.fields}["Classé"] == "Non classé"
+
+
+def test_recent_ranked_walks_history_until_20_ranked():
+    from tracker import profile
+    # 40 parties : une sur deux est une normale -> il faut 40 parties pour trouver 20 ranked
+    games = {f"EUW1_{i}": _profile_match(f"EUW1_{i}", 1000 - i, 4, [], [], queue=1100 if i % 2 else 1090)
+             for i in range(40)}
+    asked = {}
+
+    class Riot:
+        async def match_ids(self, puuid, platform, count=5):
+            asked["count"] = count
+            return list(games)[:count]
+
+        async def match(self, mid, platform):
+            return games[mid]
+
+    ranked = asyncio.run(profile.recent_ranked(Riot(), profile.MatchCache(), "me", "euw1"))
+    assert asked["count"] == 40 and len(ranked) == 20
+    assert ranked[0]["metadata"]["match_id"] == "EUW1_1"                         # la plus récente d'abord
+
+    calls = []
+    only_ranked = {k: _profile_match(k, 1000 - i, 4, [], []) for i, k in enumerate(games)}
+
+    class Riot2(Riot):
+        async def match(self, mid, platform):
+            calls.append(mid)
+            return only_ranked[mid]
+
+    assert len(asyncio.run(profile.recent_ranked(Riot2(), profile.MatchCache(), "me", "euw1"))) == 20
+    assert len(calls) == 20                                                      # arrêt dès 20 ranked trouvées
+
+
+def test_profile_progress_lines():
+    from tracker import profile
+    now, day, week = 10_000_000.0, 9_990_000.0, 10_000_000.0 - 7 * 86400
+    rows = [{"played_at": week + 10, "lp_delta": 40, "placement": 2},
+            {"played_at": day + 10, "lp_delta": -25, "placement": 6},
+            {"played_at": day + 20, "lp_delta": 10, "placement": 4}]
+    assert profile.progress(rows, day, week) == ["Aujourd'hui : **−15 LP** (2 parties)",
+                                                  "7 derniers jours : **+25 LP** (3 parties)"]
+    rows.append({"played_at": day + 30, "lp_delta": None, "placement": 1})
+    assert profile.progress(rows, day, week)[0] == "Aujourd'hui : **≈ −15 LP** (3 parties)"
+    assert profile.progress([], day, week) == ["Aujourd'hui : aucune ranked", "7 derniers jours : aucune ranked"]
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Europe/Paris")
+    t = dt.datetime(2026, 12, 9, 19, 45, tzinfo=tz).timestamp()
+    start, wk = profile.progress_bounds(t, tz)
+    assert start == dt.datetime(2026, 12, 9, 0, 0, tzinfo=tz).timestamp() and wk == t - 7 * 86400
+    emb = asyncio.run(profile.profile_embed("A#1", "euw1", [], [], "me", FakeData(), FakeEmojis(),
+                                            ["Aujourd'hui : aucune ranked"]))
+    assert {x.name: x.value for x in emb.fields}["Progression"] == "Aujourd'hui : aucune ranked"
