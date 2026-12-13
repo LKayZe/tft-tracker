@@ -1349,3 +1349,43 @@ def test_placement_emojis_and_rows():
     rows = profile.placement_rows(list(range(1, 9)) * 3, FakeEmojis())
     assert len(rows) == 3 and rows[0].count("<:place_") == 10 and " " not in rows[0]
     assert profile.placement_rows([2, 6], em) == ["🟩2 🟥6"]                 # repli : séparés par des espaces
+
+
+def test_lobby_border_colors_follow_real_cost():
+    """Set 19 : « rarity » vaut 0 à 4 (légendaires à 4) ; anciens sets : 0, 1, 2, 4, 6."""
+    from tracker import lobby
+
+    def match(rarities, set_number=19):
+        return {"info": {"tft_set_number": set_number, "participants": [
+            {"units": [{"character_id": f"DA_U{r}19", "rarity": r} for r in rarities]}]}}
+
+    class Data(_LobbyData):
+        def unit(self, api):
+            return {"name": api, "icon": None, "cost": 7 if api == "DA_Baron19" else None}
+
+    new = lobby.rarity_scheme(match([0, 1, 2, 3, 4]))
+    assert new == lobby.NEW_RARITY_COST
+    assert lobby.rarity_scheme(match([0, 2, 4])) == lobby.NEW_RARITY_COST              # set 19 sans 4-coût
+    assert lobby.rarity_scheme(match([0, 4, 6], 15)) == lobby.OLD_RARITY_COST
+    assert lobby.rarity_scheme(match([0, 2, 4], 15)) == lobby.OLD_RARITY_COST
+    d = Data()
+    assert lobby.unit_cost({"character_id": "DA_Jhin19", "rarity": 4}, d, new) == 5     # légendaire → or
+    assert lobby.cost_color(5) == lobby.COST_COLORS[5] == (255, 185, 59)
+    assert lobby.unit_cost({"character_id": "DA_Lux19", "rarity": 3}, d, new) == 4      # 4-coût → violet
+    assert lobby.unit_cost({"character_id": "DA_Baron19", "rarity": 9}, d, new) == 7    # coût des données d'abord
+    assert lobby.cost_color(7) == lobby.COST_COLORS[5]
+    order = lobby.sorted_units([{"character_id": "a", "rarity": 4}, {"character_id": "b", "rarity": 3, "tier": 2},
+                                {"character_id": "c", "rarity": 0}], d, new)
+    assert [u["character_id"] for u in order] == ["c", "b", "a"]
+
+
+def test_lobby_image_legendary_border_is_gold():
+    import io as _io
+    from PIL import Image
+    from tracker import lobby
+    m = {"metadata": {"match_id": "EUW1_1"}, "info": {"tft_set_number": 19, "game_length": 60, "participants": [
+        {"puuid": "p", "placement": 1, "riotIdGameName": "A", "riotIdTagline": "1", "traits": [],
+         "units": [{"character_id": "DA_Leg19", "rarity": 4, "tier": 1}]}]}}
+    img = Image.open(_io.BytesIO(lobby.render_lobby(m, _LobbyData(), {}))).convert("RGB")
+    ux = lobby.PAD + lobby.LEFT_W + (lobby.CELL_W - lobby.PORTRAIT) // 2
+    assert img.getpixel((ux - 1, lobby.PAD + lobby.HEADER_H + 22 + 20)) == lobby.COST_COLORS[5]
