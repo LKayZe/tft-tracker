@@ -312,7 +312,7 @@ class GameData:
                 api = c.get("apiName")
                 if api and (api not in units or not units[api]["icon"]):
                     units[api] = {"name": fallback_name(api) if is_placeholder(c.get("name")) else c["name"],
-                                  "icon": game_asset_url(square_icon(c), base)}
+                                  "icon": game_asset_url(square_icon(c), base), "cost": c.get("cost")}
             for t in st.get("traits", []):
                 api = t.get("apiName")
                 if api and api not in traits:

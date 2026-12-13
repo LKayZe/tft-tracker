@@ -46,10 +46,12 @@ TEXT = (242, 243, 245)
 MUTED = (181, 186, 193)
 PLACE_COLORS = {1: (241, 196, 15)}
 TOP4, BOTTOM4 = (46, 204, 113), (231, 76, 60)
-# Couleur du contour selon le coût (champ « rarity » de l'API : 0=1 PO, 1=2 PO, 2=3 PO, 4=4 PO, 6=5 PO…)
-RARITY_COLORS = {0: (128, 128, 128), 1: (17, 178, 136), 2: (32, 122, 199), 3: (32, 122, 199),
-                 4: (196, 64, 218), 5: (196, 64, 218)}
-HIGH_COST = (255, 185, 59)
+# Couleur du contour selon le coût du champion (1 à 5 PO ; au-delà, couleur des légendaires)
+COST_COLORS = {1: (128, 128, 128), 2: (17, 178, 136), 3: (32, 122, 199), 4: (196, 64, 218), 5: (255, 185, 59)}
+# Champ « rarity » de l'API : il ne donne pas le coût directement, et sa numérotation a changé.
+# Anciens sets : 0, 1, 2, 4, 6 ; set 19 : 0, 1, 2, 3, 4 (les légendaires sont à 4).
+OLD_RARITY_COST = {0: 1, 1: 2, 2: 3, 3: 3, 4: 4, 5: 4, 6: 5}
+NEW_RARITY_COST = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
 STAR_COLORS = {1: (192, 141, 92), 2: (199, 208, 216), 3: (245, 197, 66), 4: (92, 225, 230)}
 
 FONT_PATHS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
@@ -72,13 +74,35 @@ def place_color(place: int) -> tuple[int, int, int]:
     return PLACE_COLORS.get(place) or (TOP4 if place <= 4 else BOTTOM4)
 
 
-def rarity_color(rarity) -> tuple[int, int, int]:
-    return RARITY_COLORS.get(int(rarity or 0), HIGH_COST)
+def rarity_scheme(match: dict) -> dict[int, int]:
+    """Numérotation de « rarity » utilisée par cette partie : un 5 ou un 6 n'existe que dans l'ancienne,
+    un 3 que dans la nouvelle ; sans indice, le set décide (19 et suivants : nouvelle)."""
+    rarities = {int(u.get("rarity") or 0) for p in match["info"]["participants"] for u in p.get("units") or []}
+    if rarities & {5, 6, 7, 8}:
+        return OLD_RARITY_COST
+    if 3 in rarities or int(match["info"].get("tft_set_number") or 0) >= 19:
+        return NEW_RARITY_COST
+    return OLD_RARITY_COST
 
 
-def sorted_units(units: list[dict]) -> list[dict]:
+def unit_cost(unit: dict, data, scheme: dict[int, int]) -> int:
+    """Coût réel : celui des données du jeu s'il est connu, sinon déduit de « rarity »."""
+    cost = data.unit(unit.get("character_id", "?")).get("cost")
+    if isinstance(cost, int) and cost > 0:
+        return cost
+    rarity = int(unit.get("rarity") or 0)
+    return scheme.get(rarity, 5 if rarity > max(scheme) else 1)
+
+
+def cost_color(cost: int) -> tuple[int, int, int]:
+    return COST_COLORS.get(cost, COST_COLORS[5] if cost > 5 else COST_COLORS[1])
+
+
+def sorted_units(units: list[dict], data=None, scheme: dict[int, int] | None = None) -> list[dict]:
     """Du moins cher au plus cher, puis par étoiles (comme les sites de stats)."""
-    return sorted(units, key=lambda u: (int(u.get("rarity") or 0), int(u.get("tier") or 1)))
+    if data is None:
+        return sorted(units, key=lambda u: (int(u.get("rarity") or 0), int(u.get("tier") or 1)))
+    return sorted(units, key=lambda u: (unit_cost(u, data, scheme or OLD_RARITY_COST), int(u.get("tier") or 1)))
 
 
 def top_traits(traits: list[dict], data, limit: int = 3) -> list[str]:
@@ -140,6 +164,7 @@ def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set
     `ranks` : puuid -> entrée de classement (rang actuel) ; absent = ligne de rang omise."""
     info = match["info"]
     players = sorted(info["participants"], key=lambda p: int(p.get("placement") or 8))
+    scheme = rarity_scheme(match)
     max_units = max([len(p.get("units") or []) for p in players] + [6])
     width = PAD * 2 + LEFT_W + CELL_W * max_units
     height = PAD * 2 + HEADER_H + len(players) * (ROW_H + ROW_GAP)
@@ -188,14 +213,14 @@ def render_lobby(match: dict, data, images: dict[str, Image.Image], tracked: set
 
         # Champions
         x = PAD + LEFT_W
-        for u in sorted_units(p.get("units") or []):
+        for u in sorted_units(p.get("units") or [], data, scheme):
             ux = x + (CELL_W - PORTRAIT) // 2
             stars = int(u.get("tier") or 1)
             for s in range(stars):
                 sx = ux + PORTRAIT / 2 + (s - (stars - 1) / 2) * (STAR * 2 + 2)
                 draw_star(d, sx, y + 12, STAR, STAR_COLORS.get(stars, STAR_COLORS[3]))
             py = y + 22
-            d.rectangle((ux - 2, py - 2, ux + PORTRAIT + 1, py + PORTRAIT + 1), fill=rarity_color(u.get("rarity")))
+            d.rectangle((ux - 2, py - 2, ux + PORTRAIT + 1, py + PORTRAIT + 1), fill=cost_color(unit_cost(u, data, scheme)))
             portrait = images.get(data.unit(u.get("character_id", "?"))["icon"] or "")
             if portrait is not None:
                 img.alpha_composite(square(portrait, PORTRAIT), (ux, py))
