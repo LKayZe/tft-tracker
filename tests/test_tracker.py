@@ -1389,3 +1389,85 @@ def test_lobby_image_legendary_border_is_gold():
     img = Image.open(_io.BytesIO(lobby.render_lobby(m, _LobbyData(), {}))).convert("RGB")
     ux = lobby.PAD + lobby.LEFT_W + (lobby.CELL_W - lobby.PORTRAIT) // 2
     assert img.getpixel((ux - 1, lobby.PAD + lobby.HEADER_H + 22 + 20)) == lobby.COST_COLORS[5]
+
+
+def test_owner_item_icons_for_bard_and_gu_feng(monkeypatch):
+    """Objets du patch : DA_Bard19_UniqueItem (dossier du champion), DA_Heavenscale19_* (dossier de la synergie)."""
+    from tracker import explore
+    assert explore.owner_item("DA_Bard19_UniqueItem") == ("Bard", "UniqueItem")
+    assert explore.owner_item("DA_Heavenscale19_HeavenlyPrayer") == ("Heavenscale", "HeavenlyPrayer")
+    assert explore.owner_item("TFT_Item_InfinityEdge") == ("Item", "InfinityEdge")
+    assert explore.owner_item("DA_Galio19") is None
+    root = "tft/plugins/gamefeatures/set_19/content/"
+    listings = {
+        f"{root}champions/": ["bard", "baronnashor", "galio"],
+        f"{root}champions/bard/": ["audio", "bard19_uniqueitem", "ui"],
+        f"{root}champions/bard/bard19_uniqueitem/": ["t_bard19_uniqueitemicon.png",
+                                                     "t_bard19_uniqueitemicon_disabled.png"],
+        f"{root}traits/": ["heavenscale", "kda"],
+        f"{root}traits/heavenscale/trait/items/": ["dangerousitem", "heavenscale19_heavenlyprayer"],
+        f"{root}traits/heavenscale/trait/items/dangerousitem/": ["t_guofeng19_beastscroll_itemicon.png"],
+        f"{root}traits/heavenscale/trait/items/heavenscale19_heavenlyprayer/":
+            ["t_guofeng19_heavenlyscroll_itemicon.png"],
+    }
+
+    async def fake_list(self, channel, path):
+        return listings.get(path, []) if channel == "pbe" else []
+
+    monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    ex = explore.ExploreIcons(None)
+    base = f"https://explore.communitydragon.org/tft/pbe/{root}"
+    assert asyncio.run(ex.owner_item_icon("DA_Bard19_UniqueItem", 19)) == \
+        base + "champions/bard/bard19_uniqueitem/t_bard19_uniqueitemicon.png"
+    assert asyncio.run(ex.owner_item_icon("DA_Heavenscale19_DangerousItem", 19)) == \
+        base + "traits/heavenscale/trait/items/dangerousitem/t_guofeng19_beastscroll_itemicon.png"
+    assert asyncio.run(ex.owner_item_icon("DA_Heavenscale19_HeavenlyPrayer", 19)) == \
+        base + "traits/heavenscale/trait/items/heavenscale19_heavenlyprayer/t_guofeng19_heavenlyscroll_itemicon.png"
+    assert asyncio.run(ex.owner_item_icon("DA_Nobody19_Thing", 19)) is None
+
+
+def test_changeme_emblem_shows_spatula():
+    from tracker.assets import GameData
+    data = GameData(None, "/tmp", "fr_fr")
+    data.items = {"TFT_Item_Spatula": {"name": "Spatule", "icon": "https://x/spatula.png"}}
+    assert data.item("TFT_Other_Emblem_CHANGEME") == {"name": "Emblème", "icon": "https://x/spatula.png"}
+    # set 19 : l'emblème Prodigy porte le nom provisoire « TFT_Emblem_CHANGEME »
+    assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème Prodigy", "icon": None}
+    data.items["DA_Prodigy19_Emblem"] = {"name": "Emblème Prodigy", "icon": "https://x/prodigy.png"}
+    assert data.item("TFT_Emblem_CHANGEME")["icon"] == "https://x/prodigy.png"
+    assert data.item("TFT_Item_CHANGEME") == {"name": "Objet inconnu", "icon": None}
+
+
+def test_changeme_emblem_icon_filled_as_prodigy():
+    from tracker.assets import GameData
+
+    class Explore:
+        async def emblem_icon(self, api, set_number):
+            return "https://x/t_prodigy19_emblem.png" if api == "DA_Prodigy19_Emblem" else None
+
+    data = GameData(None, "/tmp", "fr_fr")
+    data.explore = Explore()
+    asyncio.run(data.fill_icons([], ["TFT_Emblem_CHANGEME"], 19))
+    assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème Prodigy", "icon": "https://x/t_prodigy19_emblem.png"}
+
+
+def test_portrait_in_ui_adjusted_for_samira(monkeypatch):
+    """Samira (set 19) : portraits dans champions/samira/ui/adjusted/, avec « _adj » dans le nom."""
+    from tracker import explore
+    adjusted = ["t_set19_samira_champunlock_adj_512x256.png", "t_set19_samira_mobile_adj_512x512.png",
+                "t_set19_samira_pc_adj_256x152.png", "t_set19_samira_portrait_adj_128x128.png",
+                "t_set19_samira_teamplanner_adj_256x256.png"]
+    assert explore.pick_portrait(adjusted) == "t_set19_samira_teamplanner_adj_256x256.png"
+    assert explore.pick_portrait(["t_samira19_icon.png", "t_samira19_spellicon.png"]) == "t_samira19_icon.png"
+    assert explore.pick_portrait(["t_olaf19icon_new.png", "t_19_olaf_teamplanner_portrait.png"]) == \
+        "t_19_olaf_teamplanner_portrait.png"
+    root = "tft/plugins/gamefeatures/set_19/content/champions/"
+    listings = {root: ["olaf", "samira"], f"{root}samira/": ["audio", "chronos", "ui", "t_samira19_icon.png"],
+                f"{root}samira/ui/": ["adjusted"], f"{root}samira/ui/adjusted/": adjusted}
+
+    async def fake_list(self, channel, path):
+        return listings.get(path, []) if channel == "pbe" else []
+
+    monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    url = asyncio.run(explore.ExploreIcons(None).unit_icon("DA_Samira19", 19))
+    assert url.endswith(f"{root}samira/ui/adjusted/t_set19_samira_teamplanner_adj_256x256.png")

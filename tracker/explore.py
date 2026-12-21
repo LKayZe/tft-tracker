@@ -24,8 +24,11 @@ LISTING_TTL = 6 * 3600
 HEADERS = {"User-Agent": "TFT-LP-Tracker (bot Discord privé, cache 6 h)"}
 
 # Ordre de préférence des fichiers d'un dossier champions/<nom>/ui/
-PORTRAIT_PATTERNS = [r"_teamplanner_portrait\.png$", r"teamplanner_\d+x\d+\.png$", r"portrait_\d+x\d+\.png$",
-                     r"_mobile(_\d+x\d+)?\.png$", r"_pc\d*\.png$"]
+# « _adj » : variantes recadrées rangées dans ui/adjusted/ (Samira, set 19 : t_set19_samira_teamplanner_adj_256x256.png).
+# En dernier recours, l'icône carrée à la racine du dossier (t_samira19_icon.png).
+PORTRAIT_PATTERNS = [r"_teamplanner_portrait\.png$", r"teamplanner(_adj)?_\d+x\d+\.png$",
+                     r"portrait(_adj)?_\d+x\d+\.png$", r"_mobile(_adj)?(_\d+x\d+)?\.png$", r"_pc(_adj)?(_\d+x\d+|\d*)\.png$",
+                     r"^t_[a-z_]+\d*_icon\.png$"]
 
 
 def _norm(text: str) -> str:
@@ -146,6 +149,24 @@ def trait_file(api_name: str, files: list[str], display_name: str | None = None)
 ITEM_ROOT = "tft/plugins/gamefeatures/item_shared/content/item/"
 
 
+def owner_item(api_name: str) -> tuple[str, str] | None:
+    """Objet propre à un champion ou à une synergie : 'DA_Bard19_UniqueItem' -> ('Bard', 'UniqueItem'),
+    'DA_Heavenscale19_HeavenlyPrayer' -> ('Heavenscale', 'HeavenlyPrayer')."""
+    m = re.match(r"^(?:DA|TFT\d*)_(?:\d+_)?([A-Za-z]+?)\d*_([A-Za-z0-9_]+)$", api_name)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def owner_item_folder(owner: str, item: str, folders: list[str]) -> str | None:
+    """'bard19_uniqueitem', 'heavenscale19_heavenlyprayer' ou 'dangerousitem' (chiffres et « _ » ignorés)."""
+    wanted = {_norm(item), _norm(owner + item)}
+    return next((f for f in folders if _norm(f) in wanted), None)
+
+
+def pick_item_png(files: list[str]) -> str | None:
+    pngs = [f for f in files if f.lower().endswith(".png") and "disabled" not in f.lower()]
+    return next((f for f in pngs if "icon" in f.lower()), pngs[0] if pngs else None)
+
+
 def item_lookup_key(api_name: str) -> str:
     """Même rapprochement que assets.item_key (dupliqué pour éviter un import circulaire)."""
     name = api_name
@@ -248,7 +269,7 @@ class ExploreIcons:
             folder = match_folder(api_name, await self._list(channel, root))
             if not folder:
                 return None
-            for sub in ("ui/", ""):
+            for sub in ("ui/", "ui/adjusted/", ""):
                 f = pick_portrait(await self._list(channel, f"{root}{folder}/{sub}"))
                 if f:
                     return f"{EXPLORE}/tft/{channel}/{root}{folder}/{sub}{f}"
@@ -283,6 +304,33 @@ class ExploreIcons:
             return None
 
         return await self._resolve(f"trait:{set_number}:{api_name}", finder)
+
+    async def owner_item_icon(self, api_name: str, set_number: int) -> str | None:
+        """Objet d'un champion (champions/bard/bard19_uniqueitem/) ou d'une synergie
+        (traits/heavenscale/trait/items/dangerousitem/) : t_bard19_uniqueitemicon.png…"""
+        parts = owner_item(api_name)
+        if not parts:
+            return None
+        owner, item = parts
+        root = f"tft/plugins/gamefeatures/set_{set_number}/content/"
+
+        async def finder(channel: str) -> str | None:
+            places = []
+            champ = match_folder(f"DA_{owner}", await self._list(channel, f"{root}champions/"))
+            if champ and _norm(champ) == _norm(owner):
+                places.append(f"{root}champions/{champ}/")
+            trait = next((f for f in await self._list(channel, f"{root}traits/") if _norm(f) == _norm(owner)), None)
+            if trait:
+                places += [f"{root}traits/{trait}/trait/items/", f"{root}traits/{trait}/trait/"]
+            for place in places:
+                folder = owner_item_folder(owner, item, await self._list(channel, place))
+                if folder:
+                    f = pick_item_png(await self._list(channel, f"{place}{folder}/"))
+                    if f:
+                        return f"{EXPLORE}/tft/{channel}/{place}{folder}/{f}"
+            return None
+
+        return await self._resolve(f"owneritem:{set_number}:{api_name}", finder)
 
     async def item_icon(self, api_name: str) -> str | None:
         """Icône d'objet (objets d'Ornn, composants…) : item_shared/content/item/<objet>/t_<objet>.png,
