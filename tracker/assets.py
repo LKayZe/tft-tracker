@@ -58,6 +58,11 @@ SPECIAL_NAMES = {"RnB": "R&B", "KSante": "K'Santé", "KogMaw": "Kog'Maw", "RekSa
 PLACEHOLDER_RE = re.compile(r"changeme|placeholder|^\s*$|^tft\d*_", re.IGNORECASE)
 
 
+# Noms techniques provisoires que Riot renvoie encore dans les parties. Set 19 : l'emblème Prodigy s'appelle
+# « TFT_Emblem_CHANGEME » (vu deux fois, sur des unités qui gagnaient Prodigy).
+ITEM_API_FIXES = {"TFT_Emblem_CHANGEME": "DA_Prodigy19_Emblem"}
+
+
 def is_placeholder(name: str | None) -> bool:
     return not name or bool(PLACEHOLDER_RE.search(name))
 
@@ -207,6 +212,7 @@ class GameData:
                 if url:
                     self.units[api] = {**entry, "icon": url}
         for api in items:
+            api = ITEM_API_FIXES.get(api, api)
             entry = self.item(api)
             if entry["icon"]:
                 continue
@@ -324,9 +330,11 @@ class GameData:
         return self.units.get(api) or {"name": fallback_name(api), "icon": None}
 
     def item(self, api: str) -> dict:
+        if api in ITEM_API_FIXES:
+            api = ITEM_API_FIXES[api]
         if "changeme" in api.lower():
-            # Nom technique provisoire de Riot (« TFT_Emblem_CHANGEME ») : impossible de savoir quel objet
-            # c'est ; pour un emblème, on montre la spatule plutôt qu'un texte.
+            # Autre nom technique provisoire de Riot : impossible de savoir quel objet c'est ;
+            # pour un emblème, on montre la spatule plutôt qu'un texte.
             if "emblem" in api.lower():
                 spatula = self.items.get("TFT_Item_Spatula") or {}
                 return {"name": "Emblème", "icon": spatula.get("icon")}

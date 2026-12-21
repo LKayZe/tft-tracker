@@ -1430,5 +1430,22 @@ def test_changeme_emblem_shows_spatula():
     from tracker.assets import GameData
     data = GameData(None, "/tmp", "fr_fr")
     data.items = {"TFT_Item_Spatula": {"name": "Spatule", "icon": "https://x/spatula.png"}}
-    assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème", "icon": "https://x/spatula.png"}
+    assert data.item("TFT_Other_Emblem_CHANGEME") == {"name": "Emblème", "icon": "https://x/spatula.png"}
+    # set 19 : l'emblème Prodigy porte le nom provisoire « TFT_Emblem_CHANGEME »
+    assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème Prodigy", "icon": None}
+    data.items["DA_Prodigy19_Emblem"] = {"name": "Emblème Prodigy", "icon": "https://x/prodigy.png"}
+    assert data.item("TFT_Emblem_CHANGEME")["icon"] == "https://x/prodigy.png"
     assert data.item("TFT_Item_CHANGEME") == {"name": "Objet inconnu", "icon": None}
+
+
+def test_changeme_emblem_icon_filled_as_prodigy():
+    from tracker.assets import GameData
+
+    class Explore:
+        async def emblem_icon(self, api, set_number):
+            return "https://x/t_prodigy19_emblem.png" if api == "DA_Prodigy19_Emblem" else None
+
+    data = GameData(None, "/tmp", "fr_fr")
+    data.explore = Explore()
+    asyncio.run(data.fill_icons([], ["TFT_Emblem_CHANGEME"], 19))
+    assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème Prodigy", "icon": "https://x/t_prodigy19_emblem.png"}
