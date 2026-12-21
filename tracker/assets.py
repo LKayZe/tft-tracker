@@ -213,7 +213,8 @@ class GameData:
             if re.search(r"Emblem(Item)?$", api):
                 url = await self.explore.emblem_icon(api, set_number)
             else:
-                url = await self.explore.item_icon(api)              # objets d'Ornn, composants…
+                url = (await self.explore.item_icon(api)               # objets d'Ornn, composants…
+                       or await self.explore.owner_item_icon(api, set_number))   # objet de Bard, de Gu Feng…
             if url:
                 self.items[api] = {**entry, "icon": url}
         for api in traits:
@@ -323,6 +324,13 @@ class GameData:
         return self.units.get(api) or {"name": fallback_name(api), "icon": None}
 
     def item(self, api: str) -> dict:
+        if "changeme" in api.lower():
+            # Nom technique provisoire de Riot (« TFT_Emblem_CHANGEME ») : impossible de savoir quel objet
+            # c'est ; pour un emblème, on montre la spatule plutôt qu'un texte.
+            if "emblem" in api.lower():
+                spatula = self.items.get("TFT_Item_Spatula") or {}
+                return {"name": "Emblème", "icon": spatula.get("icon")}
+            return {"name": "Objet inconnu", "icon": None}
         entry = self.items.get(api)
         if entry and entry["icon"]:
             return entry

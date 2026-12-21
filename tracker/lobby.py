@@ -36,6 +36,7 @@ CELL_W = 64
 ITEM = 19
 STAR = 8
 EMBLEM = 22
+MISSING_UNITS_LOGGED: set[str] = set()      # un seul message de log par champion sans portrait
 RANK_TTL = 600          # rang d'un joueur gardé 10 min (évite de redemander les 8 rangs à chaque clic)
 
 BG = (30, 31, 34)
@@ -322,6 +323,11 @@ class LobbyRenderer:
                                        info.get("tft_set_number"))
         urls = lobby_urls(match, self.data) + [u for u in map(emblem_url, (ranks or {}).values()) if u]
         await asyncio.gather(*(self._fetch(u) for u in dict.fromkeys(urls)))
+        for cid in {u.get("character_id", "?") for p in info["participants"] for u in p.get("units") or []}:
+            icon = self.data.unit(cid)["icon"]
+            if (not icon or icon not in self.images) and cid not in MISSING_UNITS_LOGGED:
+                MISSING_UNITS_LOGGED.add(cid)
+                log.info("Champion sans icône : %s (%s)", cid, icon or "aucune icône trouvée")
         png = await asyncio.to_thread(render_lobby, match, self.data, dict(self.images), tracked, ranks)
         self.renders[key] = png
         while len(self.renders) > self.MAX_RENDERS:
