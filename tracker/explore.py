@@ -24,8 +24,11 @@ LISTING_TTL = 6 * 3600
 HEADERS = {"User-Agent": "TFT-LP-Tracker (bot Discord privé, cache 6 h)"}
 
 # Ordre de préférence des fichiers d'un dossier champions/<nom>/ui/
-PORTRAIT_PATTERNS = [r"_teamplanner_portrait\.png$", r"teamplanner_\d+x\d+\.png$", r"portrait_\d+x\d+\.png$",
-                     r"_mobile(_\d+x\d+)?\.png$", r"_pc\d*\.png$"]
+# « _adj » : variantes recadrées rangées dans ui/adjusted/ (Samira, set 19 : t_set19_samira_teamplanner_adj_256x256.png).
+# En dernier recours, l'icône carrée à la racine du dossier (t_samira19_icon.png).
+PORTRAIT_PATTERNS = [r"_teamplanner_portrait\.png$", r"teamplanner(_adj)?_\d+x\d+\.png$",
+                     r"portrait(_adj)?_\d+x\d+\.png$", r"_mobile(_adj)?(_\d+x\d+)?\.png$", r"_pc(_adj)?(_\d+x\d+|\d*)\.png$",
+                     r"^t_[a-z_]+\d*_icon\.png$"]
 
 
 def _norm(text: str) -> str:
@@ -266,7 +269,7 @@ class ExploreIcons:
             folder = match_folder(api_name, await self._list(channel, root))
             if not folder:
                 return None
-            for sub in ("ui/", ""):
+            for sub in ("ui/", "ui/adjusted/", ""):
                 f = pick_portrait(await self._list(channel, f"{root}{folder}/{sub}"))
                 if f:
                     return f"{EXPLORE}/tft/{channel}/{root}{folder}/{sub}{f}"

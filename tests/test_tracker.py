@@ -1449,3 +1449,25 @@ def test_changeme_emblem_icon_filled_as_prodigy():
     data.explore = Explore()
     asyncio.run(data.fill_icons([], ["TFT_Emblem_CHANGEME"], 19))
     assert data.item("TFT_Emblem_CHANGEME") == {"name": "Emblème Prodigy", "icon": "https://x/t_prodigy19_emblem.png"}
+
+
+def test_portrait_in_ui_adjusted_for_samira(monkeypatch):
+    """Samira (set 19) : portraits dans champions/samira/ui/adjusted/, avec « _adj » dans le nom."""
+    from tracker import explore
+    adjusted = ["t_set19_samira_champunlock_adj_512x256.png", "t_set19_samira_mobile_adj_512x512.png",
+                "t_set19_samira_pc_adj_256x152.png", "t_set19_samira_portrait_adj_128x128.png",
+                "t_set19_samira_teamplanner_adj_256x256.png"]
+    assert explore.pick_portrait(adjusted) == "t_set19_samira_teamplanner_adj_256x256.png"
+    assert explore.pick_portrait(["t_samira19_icon.png", "t_samira19_spellicon.png"]) == "t_samira19_icon.png"
+    assert explore.pick_portrait(["t_olaf19icon_new.png", "t_19_olaf_teamplanner_portrait.png"]) == \
+        "t_19_olaf_teamplanner_portrait.png"
+    root = "tft/plugins/gamefeatures/set_19/content/champions/"
+    listings = {root: ["olaf", "samira"], f"{root}samira/": ["audio", "chronos", "ui", "t_samira19_icon.png"],
+                f"{root}samira/ui/": ["adjusted"], f"{root}samira/ui/adjusted/": adjusted}
+
+    async def fake_list(self, channel, path):
+        return listings.get(path, []) if channel == "pbe" else []
+
+    monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
+    url = asyncio.run(explore.ExploreIcons(None).unit_icon("DA_Samira19", 19))
+    assert url.endswith(f"{root}samira/ui/adjusted/t_set19_samira_teamplanner_adj_256x256.png")
