@@ -1507,4 +1507,5 @@ def test_profile_embed_shows_ladder_position():
     entries = [{"queueType": "RANKED_TFT", "tier": "MASTER", "rank": "I", "leaguePoints": 450, "wins": 30, "losses": 20}]
     emb = asyncio.run(profile.profile_embed("Pro#EUW", "euw1", entries, [], "me", FakeData(), FakeEmojis(),
                                             ladder=(412, 5321)))
-    assert "🏆 **#412** EUW (sur 5321 Master et +)" in {f.name: f.value for f in emb.fields}["Classé"]
+    classe = {f.name: f.value for f in emb.fields}["Classé"]
+    assert classe.endswith("\n🏆 **#412** EUW") and "5321" not in classe

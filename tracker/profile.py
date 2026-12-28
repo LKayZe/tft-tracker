@@ -238,7 +238,7 @@ async def profile_embed(name: str, platform: str, entries: list[dict], matches: 
     by_queue = {e.get("queueType"): e for e in entries or []}
     ranked = by_queue.get("RANKED_TFT")
     region = PLATFORM_TO_REGION.get(platform, platform.upper())
-    ladder_line = f"🏆 **#{ladder[0]}** {region} (sur {ladder[1]} Master et +)" if ladder else None
+    ladder_line = f"🏆 **#{ladder[0]}** {region}" if ladder else None
     embed.add_field(name="Classé", value=await queue_block(ranked, emojis, ladder_line) if ranked else "Non classé",
                     inline=True)
     if by_queue.get("RANKED_TFT_DOUBLE_UP"):
