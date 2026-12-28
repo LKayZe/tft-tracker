@@ -12,7 +12,7 @@ from discord import app_commands
 
 from . import embeds
 from .lobby import lobby_view
-from .profile import profile_bounds_now, profile_embed, progress, recent_ranked
+from .profile import LADDER_TIERS, profile_bounds_now, profile_embed, profile_view, progress, recent_ranked
 from .ranks import rank_label
 from .riot import PLATFORM_TO_REGION, RANKED_TFT_QUEUE, REGIONS, RiotError
 
@@ -250,8 +250,17 @@ def register(bot: "TrackerBot") -> None:
         if tracked and tracked["puuid"] == puuid:
             today_start, week_start = profile_bounds_now(bot.config.recap_tz)
             progress_lines = progress(bot.db.player_results_since(puuid, week_start), today_start, week_start)
-        await inter.followup.send(embed=await profile_embed(name, platform, entries, matches, puuid,
-                                                            bot.data, bot.emoji_mgr, progress_lines))
+        ladder = None
+        solo = next((e for e in entries if e.get("queueType") == "RANKED_TFT"), None)
+        if solo and solo.get("tier") in LADDER_TIERS:
+            try:
+                ladder = await bot.ladder.position(bot.riot, platform, puuid, solo)
+            except RiotError as exc:
+                log.info("Classement Master+ indisponible : %s", exc)
+        embed = await profile_embed(name, platform, entries, matches, puuid, bot.data, bot.emoji_mgr,
+                                    progress_lines, ladder)
+        view = profile_view(name, platform)
+        await inter.followup.send(embed=embed, **({"view": view} if view else {}))
 
     @tree.command(name="refresh", description="Régénérer les dernières cartes de résultat de ce salon")
     @app_commands.guild_only()

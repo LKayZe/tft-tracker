@@ -160,6 +160,15 @@ class RiotClient:
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             return 0, str(exc)
 
+    async def apex_league(self, tier: str, platform: str) -> dict:
+        """Liste complète d'un palier « apex » : tier = challenger, grandmaster ou master."""
+        return await self._get(platform, f"/tft/league/v1/{tier}") or {}
+
+    async def league_page(self, tier: str, division: str, page: int, platform: str) -> list[dict]:
+        """Une page (205 joueurs au plus, non triés) d'une division : tier = DIAMOND, division = I…IV."""
+        return await self._get(platform, f"/tft/league/v1/entries/{tier}/{division}",
+                               {"queue": "RANKED_TFT", "page": page}) or []
+
     async def ranked_entries(self, puuid: str, platform: str) -> list[dict]:
         """Toutes les files classées du joueur (Classé, Double Up…)."""
         return await self._get(platform, f"/tft/league/v1/by-puuid/{puuid}") or []
