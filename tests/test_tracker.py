@@ -1471,3 +1471,40 @@ def test_portrait_in_ui_adjusted_for_samira(monkeypatch):
     monkeypatch.setattr(explore.ExploreIcons, "_list", fake_list)
     url = asyncio.run(explore.ExploreIcons(None).unit_icon("DA_Samira19", 19))
     assert url.endswith(f"{root}samira/ui/adjusted/t_set19_samira_teamplanner_adj_256x256.png")
+
+
+def test_apex_ladder_position_and_cache():
+    from tracker import profile
+    calls = []
+    leagues = {"challenger": [{"puuid": "c1", "leaguePoints": 1500}, {"puuid": "c2", "leaguePoints": 1200}],
+               "grandmaster": [{"puuid": "g1", "leaguePoints": 900}, {"puuid": "g2", "leaguePoints": 1250}],
+               "master": [{"puuid": "m1", "leaguePoints": 300}, {"puuid": "me", "leaguePoints": 450}]}
+
+    class Riot:
+        async def apex_league(self, tier, platform):
+            calls.append((tier, platform))
+            return {"entries": leagues[tier]}
+
+    ladder = profile.ApexLadder()
+    assert asyncio.run(ladder.position(Riot(), "euw1", "me")) == (5, 6)       # trié par LP sur les 3 paliers
+    assert asyncio.run(ladder.position(Riot(), "euw1", "g2")) == (2, 6)
+    assert asyncio.run(ladder.position(Riot(), "euw1", "absent")) is None
+    assert len(calls) == 3                                                       # une seule lecture (cache 30 min)
+
+
+def test_tactics_tools_link():
+    from tracker import profile
+    assert profile.tactics_url("KayZe#CASE", "euw1") == "https://tactics.tools/player/euw/KayZe/CASE"
+    assert profile.tactics_url("az az#AZY", "euw1") == "https://tactics.tools/player/euw/az%20az/AZY"
+    assert profile.tactics_url("Quân không ap#ta1", "euw1").startswith("https://tactics.tools/player/euw/Qu%C3%A2n")
+    assert profile.tactics_url("sans-tag", "euw1") is None
+    button = profile.profile_view("KayZe#CASE", "euw1").children[0]
+    assert button.url == "https://tactics.tools/player/euw/KayZe/CASE" and button.label == "Voir sur tactics.tools"
+
+
+def test_profile_embed_shows_ladder_position():
+    from tracker import profile
+    entries = [{"queueType": "RANKED_TFT", "tier": "MASTER", "rank": "I", "leaguePoints": 450, "wins": 30, "losses": 20}]
+    emb = asyncio.run(profile.profile_embed("Pro#EUW", "euw1", entries, [], "me", FakeData(), FakeEmojis(),
+                                            ladder=(412, 5321)))
+    assert "🏆 **#412** EUW (sur 5321 Master et +)" in {f.name: f.value for f in emb.fields}["Classé"]

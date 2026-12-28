@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import time
+from urllib.parse import quote
 from collections import OrderedDict, defaultdict
 
 import discord
@@ -20,6 +22,54 @@ BATCH = 10
 TOP = 5                     # synergies / champions affichés
 QUEUE_NAMES = {"RANKED_TFT": "Classé", "RANKED_TFT_DOUBLE_UP": "Double Up"}
 BLURPLE = 0x5865F2
+
+
+APEX_TIERS = ("CHALLENGER", "GRANDMASTER", "MASTER")
+LADDER_TTL = 1800            # classement Master+ gardé 30 min (3 appels Riot par rafraîchissement)
+
+
+class ApexLadder:
+    """Place exacte d'un joueur Master, Grandmaster ou Challenger dans le classement de son serveur.
+    En dessous de Master, Riot ne donne pas de classement trié : il faudrait parcourir tout le ladder."""
+
+    def __init__(self):
+        self.cache: dict[str, tuple[float, dict[str, int], int]] = {}
+
+    async def position(self, riot, platform: str, puuid: str) -> tuple[int, int] | None:
+        cached = self.cache.get(platform)
+        if not cached or time.time() - cached[0] > LADDER_TTL:
+            rows = []
+            for order, tier in enumerate(APEX_TIERS):
+                league = await riot.apex_league(tier.lower(), platform)
+                rows += [(-(e.get("leaguePoints") or 0), order, e["puuid"])
+                         for e in league.get("entries") or [] if e.get("puuid")]
+            rows.sort()
+            cached = (time.time(), {pu: i + 1 for i, (_, _, pu) in enumerate(rows)}, len(rows))
+            self.cache[platform] = cached
+        pos = cached[1].get(puuid)
+        return (pos, cached[2]) if pos else None
+
+
+# Slug de serveur sur tactics.tools (https://tactics.tools/player/euw/Pseudo/TAG)
+TACTICS_REGIONS = {"euw1": "euw", "eun1": "eune", "tr1": "tr", "ru": "ru", "me1": "me", "na1": "na", "br1": "br",
+                   "la1": "lan", "la2": "las", "kr": "kr", "jp1": "jp", "oc1": "oce", "sg2": "sg", "tw2": "tw",
+                   "vn2": "vn"}
+
+
+def tactics_url(riot_id: str, platform: str) -> str | None:
+    if "#" not in riot_id or platform not in TACTICS_REGIONS:
+        return None
+    name, tag = riot_id.rsplit("#", 1)
+    return f"https://tactics.tools/player/{TACTICS_REGIONS[platform]}/{quote(name, safe='')}/{quote(tag, safe='')}"
+
+
+def profile_view(riot_id: str, platform: str) -> discord.ui.View | None:
+    url = tactics_url(riot_id, platform)
+    if not url:
+        return None
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(label="Voir sur tactics.tools", url=url, emoji="📊"))
+    return view
 
 
 class MatchCache:
@@ -166,19 +216,20 @@ def fmt_avg(value: float) -> str:
     return f"{value:.1f}".replace(".", ",")
 
 
-async def queue_block(entry: dict, emojis: EmojiManager) -> str:
+async def queue_block(entry: dict, emojis: EmojiManager, ladder_line: str | None = None) -> str:
     emblem = await emojis.rank(entry.get("tier"))
     rank = rank_label(entry.get("tier"), entry.get("rank"), entry.get("leaguePoints"))
     wins, losses = int(entry.get("wins") or 0), int(entry.get("losses") or 0)
     games = wins + losses
     # Pour TFT, les « wins » de Riot sont les top 4 (1re à 4e place), pas les 1res places
     line2 = f"{games} parties · {wins} top 4 ({fmt_pct(wins, games)})" if games else "Aucune partie cette saison"
-    return f"{emblem} **{rank}**\n{line2}".strip()
+    lines = [f"{emblem} **{rank}**".strip(), line2] + ([ladder_line] if ladder_line else [])
+    return "\n".join(lines)
 
 
 async def profile_embed(name: str, platform: str, entries: list[dict], matches: list[dict], puuid: str,
-                        data: GameData, emojis: EmojiManager, progress_lines: list[str] | None = None
-                        ) -> discord.Embed:
+                        data: GameData, emojis: EmojiManager, progress_lines: list[str] | None = None,
+                        ladder: tuple[int, int] | None = None) -> discord.Embed:
     stats = summarize(matches, puuid)
     placements = stats["placements"]
     embed = discord.Embed(title=f"Profil — {discord.utils.escape_markdown(name)}", color=BLURPLE)
@@ -186,7 +237,10 @@ async def profile_embed(name: str, platform: str, entries: list[dict], matches: 
     # Rang de la saison (Classé, puis Double Up s'il existe)
     by_queue = {e.get("queueType"): e for e in entries or []}
     ranked = by_queue.get("RANKED_TFT")
-    embed.add_field(name="Classé", value=await queue_block(ranked, emojis) if ranked else "Non classé", inline=True)
+    region = PLATFORM_TO_REGION.get(platform, platform.upper())
+    ladder_line = f"🏆 **#{ladder[0]}** {region} (sur {ladder[1]} Master et +)" if ladder else None
+    embed.add_field(name="Classé", value=await queue_block(ranked, emojis, ladder_line) if ranked else "Non classé",
+                    inline=True)
     if by_queue.get("RANKED_TFT_DOUBLE_UP"):
         embed.add_field(name="Double Up", value=await queue_block(by_queue["RANKED_TFT_DOUBLE_UP"], emojis),
                         inline=True)
@@ -236,6 +290,5 @@ async def profile_embed(name: str, platform: str, entries: list[dict], matches: 
     else:
         embed.add_field(name="Forme récente", value="Aucune ranked dans les dernières parties.", inline=False)
 
-    region = PLATFORM_TO_REGION.get(platform, platform.upper())
     embed.set_footer(text=f"{region} | Ranked TFT | statistiques sur les {len(placements)} dernières ranked")
     return embed
