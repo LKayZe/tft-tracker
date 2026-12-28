@@ -25,18 +25,26 @@ BLURPLE = 0x5865F2
 
 
 APEX_TIERS = ("CHALLENGER", "GRANDMASTER", "MASTER")
-LADDER_TTL = 1800            # classement Master+ gardé 30 min (3 appels Riot par rafraîchissement)
+LADDER_TIERS = APEX_TIERS + ("DIAMOND",)     # place exacte calculée jusqu'au Diamant
+DIVISIONS = ("I", "II", "III", "IV")
+LADDER_TTL = 3600            # listes gardées 1 h
+PAGE_SIZE = 205              # joueurs par page de /tft/league/v1/entries
+MAX_PAGES = 40               # au-delà (~8 000 joueurs au-dessus), trop d'appels Riot : pas de place affichée
 
 
 class ApexLadder:
-    """Place exacte d'un joueur Master, Grandmaster ou Challenger dans le classement de son serveur.
-    En dessous de Master, Riot ne donne pas de classement trié : il faudrait parcourir tout le ladder."""
+    """Place exacte d'un joueur sur son serveur, du Diamant au Challenger.
+
+    Master et + : les trois listes complètes, triées par LP. Diamant : on compte les Master et +, puis les
+    divisions Diamant au-dessus (pages de 205 joueurs non triés), puis les joueurs de sa division qui ont
+    plus de LP. Plus bas, il y a trop de joueurs pour la limite d'une clé personnelle."""
 
     def __init__(self):
-        self.cache: dict[str, tuple[float, dict[str, int], int]] = {}
+        self.apex: dict[str, tuple[float, list[tuple[int, int, str]]]] = {}
+        self.divisions: dict[tuple[str, str, str], tuple[float, list[dict] | None]] = {}
 
-    async def position(self, riot, platform: str, puuid: str) -> tuple[int, int] | None:
-        cached = self.cache.get(platform)
+    async def _apex_rows(self, riot, platform: str) -> list[tuple[int, int, str]]:
+        cached = self.apex.get(platform)
         if not cached or time.time() - cached[0] > LADDER_TTL:
             rows = []
             for order, tier in enumerate(APEX_TIERS):
@@ -44,10 +52,54 @@ class ApexLadder:
                 rows += [(-(e.get("leaguePoints") or 0), order, e["puuid"])
                          for e in league.get("entries") or [] if e.get("puuid")]
             rows.sort()
-            cached = (time.time(), {pu: i + 1 for i, (_, _, pu) in enumerate(rows)}, len(rows))
-            self.cache[platform] = cached
-        pos = cached[1].get(puuid)
-        return (pos, cached[2]) if pos else None
+            cached = (time.time(), rows)
+            self.apex[platform] = cached
+        return cached[1]
+
+    async def _division(self, riot, platform: str, tier: str, division: str, budget: list[int]) -> list[dict] | None:
+        """Tous les joueurs d'une division, ou None si elle dépasse le budget de pages restant."""
+        key = (platform, tier, division)
+        cached = self.divisions.get(key)
+        if cached and time.time() - cached[0] < LADDER_TTL:
+            if cached[1] is not None:
+                budget[0] -= -(-len(cached[1]) // PAGE_SIZE) or 1
+            return cached[1]
+        players: list[dict] | None = []
+        page = 1
+        while True:
+            if budget[0] <= 0:
+                players = None
+                break
+            budget[0] -= 1
+            batch = await riot.league_page(tier, division, page, platform)
+            players += batch
+            if len(batch) < PAGE_SIZE:
+                break
+            page += 1
+        self.divisions[key] = (time.time(), players)
+        return players
+
+    async def position(self, riot, platform: str, puuid: str, entry: dict | None = None) -> tuple[int, int] | None:
+        """(place, joueurs comptés) ; None si le joueur est trop bas ou si le calcul coûterait trop d'appels."""
+        tier = (entry or {}).get("tier") or "MASTER"
+        if tier not in LADDER_TIERS:
+            return None
+        apex = await self._apex_rows(riot, platform)
+        if tier in APEX_TIERS:
+            pos = next((i + 1 for i, (_, _, pu) in enumerate(apex) if pu == puuid), None)
+            return (pos, len(apex)) if pos else None
+        budget = [MAX_PAGES]
+        above = len(apex)
+        mine = entry.get("rank")
+        for division in DIVISIONS:
+            players = await self._division(riot, platform, tier, division, budget)
+            if players is None:
+                return None
+            if division == mine:
+                lp = entry.get("leaguePoints") or 0
+                return above + sum((p.get("leaguePoints") or 0) > lp for p in players) + 1, above + len(players)
+            above += len(players)
+        return None
 
 
 # Slug de serveur sur tactics.tools (https://tactics.tools/player/euw/Pseudo/TAG)

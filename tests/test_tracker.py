@@ -1509,3 +1509,32 @@ def test_profile_embed_shows_ladder_position():
                                             ladder=(412, 5321)))
     classe = {f.name: f.value for f in emb.fields}["Classé"]
     assert classe.endswith("\n🏆 **#412** EUW") and "5321" not in classe
+
+
+def test_diamond_ladder_position_counts_divisions_above(monkeypatch):
+    """D2 7 LP : Master et + (3), tout le Diamant I (300, sur 2 pages), puis les D2 avec plus de 7 LP (2)."""
+    from tracker import profile
+    pages = []
+    d1 = [{"puuid": f"d1_{i}", "leaguePoints": i % 100} for i in range(300)]
+    d2 = [{"puuid": "me", "leaguePoints": 7}, {"puuid": "a", "leaguePoints": 50}, {"puuid": "b", "leaguePoints": 8},
+          {"puuid": "c", "leaguePoints": 7}, {"puuid": "d", "leaguePoints": 0}]
+
+    class Riot:
+        async def apex_league(self, tier, platform):
+            return {"entries": [{"puuid": f"{tier}1", "leaguePoints": 100}]}
+
+        async def league_page(self, tier, division, page, platform):
+            pages.append((tier, division, page))
+            data = {"I": d1, "II": d2}.get(division, [])
+            return data[(page - 1) * 205: page * 205]
+
+    ladder = profile.ApexLadder()
+    me = {"tier": "DIAMOND", "rank": "II", "leaguePoints": 7}
+    assert asyncio.run(ladder.position(Riot(), "euw1", "me", me)) == (3 + 300 + 2 + 1, 308)
+    assert pages == [("DIAMOND", "I", 1), ("DIAMOND", "I", 2), ("DIAMOND", "II", 1)]
+    asyncio.run(ladder.position(Riot(), "euw1", "me", me))
+    assert len(pages) == 3                                                    # tout vient du cache (1 h)
+    assert asyncio.run(ladder.position(Riot(), "euw1", "x", {"tier": "EMERALD", "rank": "I"})) is None
+
+    monkeypatch.setattr(profile, "MAX_PAGES", 1)                              # trop de pages : pas de place
+    assert asyncio.run(profile.ApexLadder().position(Riot(), "euw1", "me", me)) is None
